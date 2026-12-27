@@ -19,20 +19,19 @@
 ## Preview
 
 <p align="center">
+  <img src="assets/garast-demo.webp" alt="Garast 15-second Clear Liquid Glass launch preview" width="100%" />
+</p>
+
+<p align="center">
   <img src="assets/garast-dock-split.png" alt="Garast three-pill modular Clear Liquid Glass dock over split dark and white backgrounds" width="100%" />
 </p>
 
-<p align="center">
-  <img src="assets/garast-hero.png" alt="Garast centered Launcher and Power Menu above modular dock" width="100%" />
-</p>
-
-<p align="center">
-  <a href="assets/garast-launch.mp4"><strong>Watch the 15-second launch film (1080p MP4)</strong></a>
-</p>
-
 <details>
-  <summary>More motion &amp; Mission Control captures</summary>
+  <summary>More centered launcher, motion &amp; Mission Control captures</summary>
   <br />
+  <p align="center">
+    <img src="assets/garast-hero.png" alt="Garast centered Launcher and Power Menu above modular dock" width="100%" />
+  </p>
   <p align="center">
     <img src="assets/garast-overview.png" alt="Garast Spatial Mission Control Overview fly-to-grid filmstrip" width="100%" />
   </p>

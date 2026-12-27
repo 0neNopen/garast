@@ -124,7 +124,7 @@ impl LightMap {
                 }
             }
         }
-        (weight > 0.).then(|| sum / weight)
+        (weight > 0.).then_some(sum / weight)
     }
 
     pub fn mask_gaps(&mut self, parts: &[RectPx]) {
