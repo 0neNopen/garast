@@ -106,6 +106,21 @@ impl<'a, 'b> Painter<'a, 'b> {
     }
 
     /// Marks what is under the pointer, below the rim of its card.
+    pub fn hover_capsule(&self, c: &crate::core::animation::HoverCapsule, radius: f32) {
+        let alpha = c.alpha();
+        if alpha > 0. {
+            let r = c.rect();
+            self.canvas
+                .fill(&r, radius, faded(theme::CARD_HIGHLIGHT, alpha));
+            self.canvas.outline(
+                &r,
+                radius,
+                1. / self.canvas.dpi_scale(),
+                faded(theme::CARD_EDGE, alpha),
+            );
+        }
+    }
+
     pub fn highlight(&mut self, rect: &RectF, radius: f32, is_pressed: bool) {
         self.canvas.highlight(rect, radius);
         if is_pressed {

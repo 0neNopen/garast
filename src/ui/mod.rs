@@ -29,3 +29,5 @@ pub mod tones;
 pub mod wave;
 pub mod wave_window;
 pub mod window_cards;
+
+pub mod dock_motion;

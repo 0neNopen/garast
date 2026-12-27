@@ -310,6 +310,7 @@ struct Page {
     is_held: bool,
     /// Whether the next click takes the pins as well.
     armed: Armed,
+    hover: crate::core::animation::HoverCapsule,
     buttons: Buttons<Item>,
     /// Where the pointer was seen last, in pixels.
     pointer: Option<(i32, i32)>,
@@ -335,6 +336,7 @@ impl Page {
             least: 0.0,
             is_held: false,
             armed: Armed::default(),
+            hover: Default::default(),
             buttons: Buttons::default(),
             pointer: None,
             is_wheeled: false,
@@ -458,10 +460,11 @@ impl Page {
         let shelf = self.shelf.as_ref();
         let list = shelf.map_or_else(|| self.history.is_moving(), Shelf::is_moving);
         let springs = [&self.slide, &self.opened, &self.height];
-        list || springs.iter().any(|spring| !spring.is_settled())
+        self.hover.moving() || list || springs.iter().any(|spring| !spring.is_settled())
     }
 
     fn tick(&mut self, dt: f32) {
+        self.hover.tick(dt);
         self.slide.tick(dt);
         self.opened.tick(dt);
         self.height.tick(dt);
@@ -653,6 +656,7 @@ impl Page {
         let (layout, ink, s) = (&self.layout, painter.ink, painter.s);
         let track = painter.canvas.on_pixels(&layout.track);
         painter.canvas.recess(&track, track.h / 2.0);
+        painter.hover_capsule(&self.hover, self.hover.rect().h / 2.);
         let pill = painter.canvas.on_pixels(&layout.tab(self.slide.value()));
         let is_pressed = pointer.on(Item::Tab(self.tab)) == Some(true);
         painter.highlight(&pill, pill.h / 2.0, is_pressed);
@@ -738,6 +742,11 @@ impl ClipboardPopover {
             stamps: Stamps::default(),
             window: PopoverWindow::new(Surface::Clipboard, queue)?,
         })
+    }
+
+    pub fn dismiss(&mut self) {
+        self.window.give_back_focus();
+        self.window.fade_out();
     }
 
     pub fn window(&self) -> &PopoverWindow {
@@ -1021,10 +1030,12 @@ impl ClipboardPopover {
     }
 
     pub fn needs_animation_tick(&self) -> bool {
+        self.window.needs_animation_tick() || self.content_is_moving()
+    }
+
+    pub fn content_is_moving(&self) -> bool {
         let page = self.page.as_ref();
-        self.window.needs_animation_tick()
-            || page.is_some_and(Page::is_moving)
-            || self.stamps.is_waiting()
+        page.is_some_and(Page::is_moving) || self.stamps.is_waiting()
     }
 
     pub fn tick(&mut self, dt: f32) {
@@ -1044,9 +1055,17 @@ impl ClipboardPopover {
     /// Draws a frame. Does nothing while the popover is closed.
     pub fn render(&mut self, renderer: &mut Renderer, clips: &ClipboardState) -> Result<()> {
         let has_focus = self.window.has_focus();
-        let Some(page) = &self.page else {
+        let Some(page) = &mut self.page else {
             return Ok(());
         };
+        let hovered = page.buttons.hovered().and_then(|item| {
+            if let Item::Tab(t) = item {
+                Some((0, page.layout.tab(t.place() as f32)))
+            } else {
+                None
+            }
+        });
+        page.hover.follow(hovered, renderer.smooth);
         let font = TextStyle::Emoji.size() * page.layout.scale * self.window.dpi_scale();
         let shelf = page.shelf.as_ref();
         let (in_sight, soon) = shelf.map(Shelf::pictures).unwrap_or_default();

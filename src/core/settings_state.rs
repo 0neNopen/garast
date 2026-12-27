@@ -2,8 +2,7 @@
 //! settings. Everything about windows and pixels is elsewhere.
 
 use crate::config::{
-    format_rgb, parse_rgb, Choice, ClockStyle, Config, ControlPillStyle, TextColorMode,
-    VisibilityMode, WebSearch,
+    format_rgb, parse_rgb, Choice, ClockStyle, Config, TextColorMode, VisibilityMode, WebSearch,
 };
 use crate::core::events::Shortcut;
 
@@ -90,6 +89,7 @@ pub enum Switch {
     Autostart,
     HideTaskbar,
     DebugLog,
+    Smooth,
     Magnification,
     /// The ink follows the light behind the glass.
     AdaptiveContrast,
@@ -125,10 +125,11 @@ pub enum Switch {
 }
 
 impl Switch {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Autostart,
         Self::HideTaskbar,
         Self::DebugLog,
+        Self::Smooth,
         Self::Magnification,
         Self::AdaptiveContrast,
         Self::ControlCenter,
@@ -157,6 +158,7 @@ impl Switch {
             Self::Autostart => return None,
             Self::HideTaskbar => &mut config.hide_windows_taskbar,
             Self::DebugLog => &mut config.debug_log,
+            Self::Smooth => &mut config.smooth_animations,
             Self::Magnification => &mut config.magnification_enabled,
             Self::AdaptiveContrast => &mut config.adaptive_auto_contrast,
             Self::ControlCenter => &mut config.enable_control_center,
@@ -197,6 +199,7 @@ impl Switch {
             Self::Autostart => "Start with Windows",
             Self::HideTaskbar => "Hide the Windows taskbar",
             Self::DebugLog => "Debug log",
+            Self::Smooth => "Smooth animations",
             Self::Magnification => "Magnify icons under the pointer",
             Self::AdaptiveContrast => "Adaptive contrast",
             Self::ControlCenter => "Control Center",
@@ -445,7 +448,10 @@ impl Pick {
     pub fn get(self, config: &Config) -> usize {
         match self {
             Self::Visibility => index_of::<VisibilityMode>(config.visibility_mode),
-            Self::Island => index_of::<ControlPillStyle>(config.control_pill_style),
+            Self::Island => usize::from(
+                crate::core::dock_layout_config::order(config)
+                    .contains(&crate::core::dock_layout_config::DockModuleToken::Gap),
+            ),
             Self::Ink => index_of::<TextColorMode>(config.text_color_mode),
             Self::WebSearch => index_of::<WebSearch>(config.launcher_web_search),
             Self::NetStyle => index_of(config.net_speed_style),
@@ -458,7 +464,11 @@ impl Pick {
     pub fn set(self, config: &mut Config, index: usize) {
         match self {
             Self::Visibility => choose(&mut config.visibility_mode, index),
-            Self::Island => choose(&mut config.control_pill_style, index),
+            Self::Island => {
+                let mut style = config.control_pill_style;
+                choose(&mut style, index);
+                crate::core::dock_layout_config::island(config, style);
+            }
             Self::Ink => choose(&mut config.text_color_mode, index),
             Self::WebSearch => choose(&mut config.launcher_web_search, index),
             Self::NetStyle => choose(&mut config.net_speed_style, index),
@@ -621,6 +631,7 @@ impl HexField {
 /// One line of a page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
+    Layout,
     Switch(Switch),
     Slider(Slider),
     Pick(Pick),
@@ -709,6 +720,8 @@ impl Tab {
                 &[Row::Switch(Switch::DebugLog), Row::Folder, Row::Reset],
             ],
             Self::Dock => &[
+                &[Row::Layout],
+                &[Row::Switch(Switch::Smooth)],
                 &[Row::Pick(Pick::Visibility), Row::Pick(Pick::Island)],
                 &[
                     Row::Slider(Slider::Scale),
@@ -977,6 +990,7 @@ mod tests {
                 Row::Pick(pick) => pick.set(&mut config, 1),
                 Row::Tint => config.glass_tint_rgb = SWATCHES[3].1,
                 Row::Hotkey(shortcut) => *hotkey_mut(&mut config, *shortcut) = "Alt+F9".into(),
+                Row::Layout => config.dock_layout.swap(0, 2),
                 Row::Presets | Row::Folder | Row::Reset => {}
             }
         }

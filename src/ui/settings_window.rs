@@ -11,9 +11,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
 };
 
-use crate::config::{format_rgb, Config, ControlPillStyle};
+use crate::config::{format_rgb, Config};
 use crate::core::animation::Spring1D;
+use crate::core::dock_layout_config::{self as modules, DockModuleToken as Token};
 use crate::core::dock_state::DockItem;
+use crate::core::dock_state::DockTarget;
 use crate::core::events::{AppEvent, KeyPress, Shortcut, Surface};
 use crate::core::geometry::{RectF, RectPx};
 use crate::core::settings_state::{
@@ -29,6 +31,7 @@ use crate::ui::compositor::{
     Canvas, Dialog, Glass, GlassSurface, IslandContent, Picture, Renderer, Rim, TextAlign,
     TextStyle,
 };
+use crate::ui::dock_layout::{DockLayoutSnapshot, IslandRoom};
 use crate::ui::icons_vec::Symbol;
 use crate::ui::painter::{faded, Painter, WHITE};
 use crate::ui::popover::Buttons;
@@ -76,6 +79,11 @@ pub struct Sample<'a> {
 /// Everything that can be clicked, or reached with Tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Control {
+    Chip(Token),
+    Move(bool),
+    Split,
+    Line,
+    ResetLayout,
     Close,
     Tab(Tab),
     Switch(Switch),
@@ -207,7 +215,12 @@ struct Layout {
 
 impl Layout {
     /// `note_lines` tells how much is written below the title of a row.
-    fn new((width, height): (f32, f32), tab: Tab, note_lines: impl Fn(Row) -> usize) -> Self {
+    fn new(
+        (width, height): (f32, f32),
+        tab: Tab,
+        order: &[Token],
+        note_lines: impl Fn(Row) -> usize,
+    ) -> Self {
         let (side, side_height) = (SIDEBAR - SIDE_INSET, height - 2.0 * SIDE_INSET);
         let step = ((height - SIDE_INSET - TAB_INSET - HEADER + TAB_GAP) / Tab::ALL.len() as f32)
             .min(TAB_HEIGHT + TAB_GAP);
@@ -240,13 +253,14 @@ impl Layout {
             let top = y;
             for row in *card {
                 let height = match (row, note_lines(*row)) {
+                    (Row::Layout, _) => 105.,
                     (Row::Presets, _) => PRESET_HEIGHT,
                     (_, 0) => ROW,
                     (_, lines) => ROW_WITH_NOTE + (lines - 1) as f32 * NOTE_LINE,
                 };
                 let area = RectF::new(left, y, column, height);
                 layout.rows.push((*row, area));
-                layout.add_controls(*row, &area);
+                layout.add_controls(*row, &area, order);
                 y = area.bottom();
             }
             if *card != [Row::Presets] {
@@ -258,7 +272,7 @@ impl Layout {
         layout
     }
 
-    fn add_controls(&mut self, row: Row, area: &RectF) {
+    fn add_controls(&mut self, row: Row, area: &RectF, order: &[Token]) {
         let right = area.right() - PAD;
         // Something that ends at `right`, in the middle of the row.
         let place = |right: f32, width: f32, height: f32| {
@@ -267,6 +281,36 @@ impl Layout {
         let toggle = place(right, TOGGLE.0, TOGGLE.1);
         let mut add = |control, area| self.controls.push(Part { control, area, row });
         match row {
+            Row::Layout => {
+                let chips = order.iter().filter(|t| !t.boundary()).count();
+                let gaps = order.iter().filter(|t| **t == Token::Gap).count();
+                let pitch =
+                    ((area.w - 2. * PAD + 2. - 8. * gaps as f32) / chips.max(1) as f32).min(98.);
+                let mut x = area.x + PAD;
+                for &token in order {
+                    if token == Token::Gap {
+                        x += 8.;
+                    } else if !token.boundary() {
+                        add(
+                            Control::Chip(token),
+                            RectF::new(x, area.y + 37., pitch - 2., 28.),
+                        );
+                        x += pitch;
+                    }
+                }
+                let mut x = right;
+                for (ctrl, width) in [
+                    (Control::ResetLayout, 96.),
+                    (Control::Line, 70.),
+                    (Control::Split, 76.),
+                    (Control::Move(true), 30.),
+                    (Control::Move(false), 30.),
+                ] {
+                    x -= width;
+                    add(ctrl, RectF::new(x, area.y + 6., width, 26.));
+                    x -= 5.;
+                }
+            }
             Row::Switch(switch) => add(Control::Switch(switch), toggle),
             Row::Slider(slider) => {
                 let width = if slider == Slider::Clearance {
@@ -319,36 +363,6 @@ impl Layout {
     }
 }
 
-/// The sample dock in the middle of its picture: one unified pill when attached, or
-/// two pills separated by `CONTROL_ISLAND_GAP` when detached.
-struct SampleLayout {
-    dock: RectF,
-    island: RectF,
-    attached: bool,
-}
-
-fn sample_panes(picture: &RectF, items: usize, clock: f32, attached: bool) -> SampleLayout {
-    let s = SAMPLE_SCALE;
-    let items = items.min(SAMPLE_ITEMS) as f32;
-    let icons = items * (theme::ICON_BASE_SIZE + theme::ICON_GAP);
-    let dock = (2.0 * theme::DOCK_PAD_X + theme::LAUNCHER_ICON_SIZE + icons) * s;
-    let controls = 3.0 * theme::CONTROL_ICON_SIZE + 2.0 * theme::CONTROL_ICON_GAP;
-    let island = (controls + clock + 4.0 * theme::ZONE_PAD_X) * s;
-    let gap = if attached {
-        0.0
-    } else {
-        theme::CONTROL_ISLAND_GAP * s
-    };
-    let height = theme::DOCK_PILL_HEIGHT * s;
-    let x = picture.center_x() - (dock + gap + island) / 2.0;
-    let y = picture.center_y() - height / 2.0;
-    SampleLayout {
-        dock: RectF::new(x, y, dock, height),
-        island: RectF::new(x + dock + gap, y, island, height),
-        attached,
-    }
-}
-
 /// Below the top clearance and above the dock, in the middle of the monitor. In screen pixels.
 /// `dock_top` is measured in DIPs from the top of the monitor.
 fn first_place(monitor: &MonitorInfo, dock_top: f32, top_clearance_dip: f32) -> RectPx {
@@ -376,6 +390,9 @@ fn to_dips((x, y): (i32, i32), scale: f32) -> (f32, f32) {
 
 /// The window without its pixels.
 struct Page {
+    sidebar_hover: crate::core::animation::HoverCapsule,
+    picker_hover: crate::core::animation::HoverCapsule,
+    selected: Token,
     size: (f32, f32),
     tab: Tab,
     config: Config,
@@ -403,6 +420,9 @@ struct Page {
 impl Page {
     fn new(size: (f32, f32), tab: Tab, config: Config, status: Status) -> Self {
         let mut page = Self {
+            sidebar_hover: Default::default(),
+            picker_hover: Default::default(),
+            selected: Token::Apps,
             size,
             tab,
             hotkeys: Hotkeys::of(&config),
@@ -424,7 +444,11 @@ impl Page {
     }
 
     fn arrange(&mut self) {
-        self.layout = Layout::new(self.size, self.tab, |row| {
+        let order = modules::order(&self.config);
+        if !order.contains(&self.selected) {
+            self.selected = Token::Apps;
+        }
+        self.layout = Layout::new(self.size, self.tab, &order, |row| {
             self.note(row).map_or(0, |(text, _)| text.lines().count())
         });
         self.scroll_to(self.scroll.target());
@@ -452,6 +476,7 @@ impl Page {
         if is_new {
             self.config = config.clone();
             self.hotkeys = Hotkeys::of(config);
+            self.arrange();
             self.reset_armed = false;
         }
         self.set_status(status) || is_new
@@ -504,7 +529,7 @@ impl Page {
                 }
             }
             Row::Slider(Slider::Clearance) => "Keeps popovers below top-edge bars or overlays.",
-            Row::Slider(_) | Row::Presets | Row::Tint => return None,
+            Row::Layout | Row::Slider(_) | Row::Presets | Row::Tint => return None,
         };
         Some((text, false))
     }
@@ -589,6 +614,57 @@ impl Page {
     fn act(&mut self, control: Control) -> Reaction {
         let before = self.config.clone();
         match control {
+            Control::Chip(token) => self.selected = token,
+            Control::ResetLayout => {
+                modules::set_order(&mut self.config, modules::DEFAULT.to_vec());
+                self.selected = Token::Apps;
+            }
+            Control::Move(right) => {
+                let order = modules::order(&self.config);
+                let visible: Vec<_> = order.iter().copied().filter(|t| !t.boundary()).collect();
+                let index = visible
+                    .iter()
+                    .position(|t| *t == self.selected)
+                    .unwrap_or_default();
+                if let Some(&to) = visible.get(if right {
+                    index + 1
+                } else {
+                    index.saturating_sub(1)
+                }) {
+                    modules::set_order(&mut self.config, modules::moved(&order, self.selected, to));
+                }
+            }
+            Control::Split | Control::Line => {
+                let mut order = modules::order(&self.config);
+                if order.len() > 1 {
+                    let i = order
+                        .iter()
+                        .position(|t| *t == self.selected)
+                        .unwrap_or_default();
+                    let slot = if i + 1 == order.len() {
+                        i - usize::from(order[i - 1].boundary())
+                    } else {
+                        i + 1
+                    };
+                    let boundary = if control == Control::Split {
+                        Token::Gap
+                    } else {
+                        Token::Divider
+                    };
+                    if order[slot] == Token::Divider && boundary == Token::Divider {
+                        order.remove(slot);
+                    } else if order[slot].boundary() {
+                        order[slot] = if order[slot] == boundary {
+                            Token::Divider
+                        } else {
+                            boundary
+                        };
+                    } else {
+                        order.insert(slot, boundary);
+                    }
+                    modules::set_order(&mut self.config, order);
+                }
+            }
             Control::Close => return Reaction::Close,
             Control::Folder => return Reaction::OpenFolder,
             Control::Reset => {
@@ -623,6 +699,9 @@ impl Page {
             Control::Hex => self.hex = Some(HexField::of(self.config.glass_tint_rgb)),
             Control::Record(shortcut) => self.recording = Some(shortcut),
             Control::Slider(_) => {}
+        }
+        if self.config != before {
+            self.arrange();
         }
         self.since(&before)
     }
@@ -936,10 +1015,15 @@ impl Page {
 
     fn needs_animation_tick(&self) -> bool {
         let flips = self.flip.as_ref();
-        !self.scroll.is_settled() || flips.is_some_and(|(_, spring)| !spring.is_settled())
+        self.sidebar_hover.moving()
+            || self.picker_hover.moving()
+            || !self.scroll.is_settled()
+            || flips.is_some_and(|(_, spring)| !spring.is_settled())
     }
 
     fn tick(&mut self, dt: f32) {
+        self.sidebar_hover.tick(dt);
+        self.picker_hover.tick(dt);
         self.scroll.tick(dt);
         if let Some((_, spring)) = &mut self.flip {
             spring.tick(dt);
@@ -960,6 +1044,7 @@ impl Page {
         canvas.glass(base);
         let painter = &mut Painter::new(canvas);
         self.draw_sidebar(painter);
+        painter.hover_capsule(&self.sidebar_hover, TAB_RADIUS);
         let (ink, layers) = (painter.ink, Layers::of(&painter.ink));
         for (text, line, style, color) in [
             (
@@ -1064,6 +1149,36 @@ impl Page {
             }
         }
         painter.label(title_of(row), &line, align, faded(ink.primary, share));
+        if row == Row::Layout {
+            let hint = RectF::new(area.x + PAD, area.y + 72., area.w - 2. * PAD, 18.);
+            painter.caption(
+                "Select a chip to edit the next boundary, or Alt-drag a module on the dock.",
+                &hint,
+                TextAlign::Leading,
+            );
+            let order = modules::order(&self.config);
+            for group in order.split(|t| *t == Token::Gap) {
+                let band = group
+                    .iter()
+                    .filter_map(|&t| self.area(Control::Chip(t)))
+                    .reduce(RectF::union);
+                if let Some(b) = band {
+                    painter
+                        .canvas
+                        .layer(&b.inset(-2., -2.), 10., &Layers::of(&ink).well);
+                }
+                for pair in group.windows(2).filter(|p| p[1] == Token::Divider) {
+                    if let Some(left) = self.area(Control::Chip(pair[0])) {
+                        painter.canvas.separator(&RectF::new(
+                            left.right() + 1.,
+                            left.y + 6.,
+                            1.,
+                            left.h - 12.,
+                        ));
+                    }
+                }
+            }
+        }
         let parts = self.layout.controls.iter();
         for part in parts.filter(|part| part.row == row) {
             let area = self.on_screen(&part.area);
@@ -1073,6 +1188,12 @@ impl Page {
 
     /// The lines for the title and for the note, left of all controls.
     fn text_areas(&self, row: Row, area: &RectF) -> (RectF, RectF) {
+        if row == Row::Layout {
+            return (
+                RectF::new(area.x + PAD, area.y + 9., 138., 20.),
+                RectF::default(),
+            );
+        }
         let parts = self.layout.controls.iter();
         let parts = parts.filter(|part| part.row == row);
         let end = parts.map(|part| part.area.x).fold(area.right(), f32::min);
@@ -1096,6 +1217,37 @@ impl Page {
         let layers = Layers::of(&ink);
         let is_chosen = self.chosen(control.group()) == Some(control);
         match control {
+            Control::Chip(t) => {
+                if t == self.selected {
+                    painter.canvas.layer(area, 8., &layers.plate);
+                } else {
+                    wash(painter, area, 8., hover);
+                }
+                painter.caption(t.label(), area, TextAlign::Center);
+            }
+            Control::Move(_) | Control::Split | Control::Line | Control::ResetLayout => {
+                painter.canvas.layer(area, 8., &layers.well);
+                wash(painter, area, 8., hover);
+                if let Control::Move(right) = control {
+                    let symbol = if right {
+                        Symbol::Chevron
+                    } else {
+                        Symbol::ChevronLeft
+                    };
+                    painter.canvas.symbol(
+                        symbol,
+                        &painter.square(area.center_x(), area.center_y(), 13.),
+                        ink.primary,
+                    );
+                } else {
+                    let label = match control {
+                        Control::Split => "Pill split",
+                        Control::Line => "Divider",
+                        _ => "Reset layout",
+                    };
+                    painter.caption(label, area, TextAlign::Center);
+                }
+            }
             Control::Close => {
                 wash(painter, area, area.w / 2.0, hover);
                 let inset = (area.w - 9.5) / 2.0;
@@ -1128,13 +1280,15 @@ impl Page {
                 if index == 0 {
                     if let Some(all) = self.group_area(control) {
                         painter.canvas.layer(&all, FIELD_RADIUS, &layers.well);
+                        let hover = self.picker_hover.rect();
+                        if all.contains(hover.center_x(), hover.center_y()) {
+                            painter.hover_capsule(&self.picker_hover, FIELD_RADIUS - 2.);
+                        }
                     }
                 }
                 let (inner, radius) = (area.inset(2.0, 2.0), FIELD_RADIUS - 2.0);
                 if is_chosen {
                     painter.canvas.layer(&inner, radius, &layers.plate);
-                } else {
-                    wash(painter, &inner, radius, hover);
                 }
                 let share = if is_chosen { 1.0 } else { 0.74 };
                 let color = faded(ink.primary, share);
@@ -1240,6 +1394,7 @@ fn title_of(row: Row) -> &'static str {
         Row::Hotkey(shortcut) => hotkey_title(shortcut),
         Row::Folder => "Settings file",
         Row::Reset => "Reset settings",
+        Row::Layout => "Dock layout",
         Row::Presets => "",
     }
 }
@@ -1264,8 +1419,6 @@ fn draw_tab(painter: &mut Painter, tab: Tab, area: &RectF, is_chosen: bool, hove
     if is_chosen {
         let plate = Layers::of(&ink).plate;
         painter.canvas.layer(area, TAB_RADIUS, &plate);
-    } else {
-        wash(painter, area, TAB_RADIUS, hover);
     }
     let symbol = match tab {
         Tab::General => Symbol::Settings,
@@ -1453,71 +1606,61 @@ fn paint_desktop(canvas: &mut Canvas, (width, height): (f32, f32)) {
 }
 
 /// A small dock on the sample, with the glass and the ink of the real one.
-fn draw_sample(canvas: &mut Canvas, panes: &[Glass], layout: &SampleLayout, sample: &Sample) {
-    let s = canvas.scale();
+fn draw_sample(
+    canvas: &mut Canvas,
+    panes: &[Glass],
+    layout: &DockLayoutSnapshot,
+    sample: &Sample,
+    white_start: f32,
+    inks: [theme::Ink; 2],
+) {
     for pane in panes {
         canvas.glass(pane);
     }
-    let ink = canvas.ink();
-    let square = |canvas: &Canvas, x: f32, y: f32, side: f32| {
-        let half = side * s / 2.0;
-        canvas.on_pixels(&RectF::new(x - half, y - half, 2.0 * half, 2.0 * half))
-    };
-    let y = layout.dock.center_y();
-    let mut x = layout.dock.x + theme::DOCK_PAD_X * s;
-    let launcher = theme::LAUNCHER_ICON_SIZE;
-    let symbol = square(canvas, x + launcher * s / 2.0, y, launcher);
-    canvas.symbol(Symbol::Launcher, &symbol, ink.primary);
-    x += (launcher + theme::ICON_GAP) * s;
-    for item in sample.items.iter().take(SAMPLE_ITEMS) {
-        let icon = square(
-            canvas,
-            x + theme::ICON_BASE_SIZE * s / 2.0,
-            y,
-            theme::ICON_BASE_SIZE,
-        );
-        canvas.icon(item.key(), item.name(), &icon, 1.0);
-        x += (theme::ICON_BASE_SIZE + theme::ICON_GAP) * s;
+    // Match the three fields painted by paint_desktop without sampling the screen.
+    let ink_at = |r: &RectF| inks[usize::from(r.center_x() >= white_start)];
+    for d in &layout.dividers {
+        canvas.separator(d);
     }
-    let (top, height) = (layout.island.y, layout.island.h);
-    if layout.attached {
-        let divider = RectF::new(layout.island.x, top + 15.0 * s, 1.0, height - 30.0 * s);
-        canvas.separator(&divider);
+    if let Some(slot) = layout.launcher {
+        let size = theme::LAUNCHER_ICON_SIZE * layout.scale;
+        canvas.with(ink_at(&slot), layout.scale, |canvas| {
+            canvas.symbol(
+                Symbol::Launcher,
+                &slot.inset((slot.w - size) / 2., (slot.h - size) / 2.),
+                canvas.ink().primary,
+            )
+        });
     }
-    let mut x = layout.island.x + theme::ZONE_PAD_X * s;
-    for control in sample.island.controls {
-        let size = theme::CONTROL_ICON_SIZE;
-        let symbol = square(canvas, x + size * s / 2.0, y, size);
-        canvas.symbol(control, &symbol, ink.primary);
-        x += (size + theme::CONTROL_ICON_GAP) * s;
+    for (item, icon) in sample.items.iter().zip(&layout.icons) {
+        canvas.icon(item.key(), item.name(), icon, 1.);
     }
-    x += (theme::ZONE_PAD_X - theme::CONTROL_ICON_GAP) * s;
-    let line = RectF::new(x, top + 15.0 * s, 1.0, height - 30.0 * s);
-    canvas.separator(&line);
-    if let Some(badge) = sample.island.badge {
-        let width = if badge.style == crate::config::NetStyle::Compact {
-            50.
-        } else {
-            64.
-        };
-        let room = RectF::new(x + theme::ZONE_PAD_X * s, top, width * s, height);
-        Painter::new(canvas).speed_badge(&room, badge);
-        x = room.right() + theme::ZONE_PAD_X * s;
-        canvas.separator(&RectF::new(x, line.y, line.w, line.h));
+    for zone in layout.island.iter().flat_map(|i| &i.zones) {
+        let room = &zone.content[0];
+        let ink = ink_at(&zone.area);
+        canvas.with(ink, layout.scale, |canvas| match zone.target {
+            DockTarget::Tray => canvas.symbol(Symbol::ChevronUp, room, ink.primary),
+            DockTarget::Controls => {
+                for (sym, r) in sample.island.controls.iter().zip(&zone.content) {
+                    canvas.symbol(*sym, r, ink.primary);
+                }
+            }
+            DockTarget::NetSpeed => {
+                if let Some(badge) = sample.island.badge {
+                    Painter::new(canvas).speed_badge(room, badge);
+                }
+            }
+            DockTarget::Battery => Painter::new(canvas).battery_with_text(
+                room,
+                &sample.island.power,
+                sample.island.shows_percent,
+            ),
+            DockTarget::Clock => Painter::new(canvas).dock_clock(room, &sample.island.clock),
+            _ => {}
+        });
     }
-    let left = x + theme::ZONE_PAD_X * s;
-    let room = RectF::new(
-        left,
-        y - theme::ICON_BASE_SIZE / 2.0 * s,
-        layout.island.right() - theme::ZONE_PAD_X * s - left,
-        theme::ICON_BASE_SIZE * s,
-    );
-    Painter::new(canvas).dock_clock(&room, &sample.island.clock);
 }
 
-// ----- window -------------------------------------------------------------
-
-/// The open settings. Dropping them destroys the window and everything in it.
 pub struct SettingsWindow {
     page: Page,
     surface: GlassSurface,
@@ -1690,6 +1833,18 @@ impl SettingsWindow {
 
     /// Draws a frame. The first one makes the window visible.
     pub fn render(&mut self, renderer: &mut Renderer, sample: &Sample) -> Result<()> {
+        let p = &mut self.page;
+        let on = p.buttons.hovered().and_then(|c| Some((c, p.area(c)?)));
+        let tab = on.and_then(|(c, r)| matches!(c, Control::Tab(_)).then_some((0, r)));
+        let pick = on.and_then(|(c, r)| {
+            if let Control::Option(pick, _) = c {
+                Some((pick as usize, r.inset(2., 2.)))
+            } else {
+                None
+            }
+        });
+        p.sidebar_hover.follow(tab, renderer.smooth);
+        p.picker_hover.follow(pick, renderer.smooth);
         let page = &self.page;
         let style = *renderer.style();
         let (tint, ink) = style.dialog();
@@ -1704,26 +1859,31 @@ impl SettingsWindow {
             radius: CARD_RADIUS,
             paint: paint_desktop,
         });
-        let attached = page.config.control_pill_style == ControlPillStyle::Attached;
         let sample_layout = picture.as_ref().map(|picture| {
-            let clock = DockLook::of(&page.config).measure(renderer, SAMPLE_SCALE * self.scale);
-            let extra = crate::core::net_state::width(&page.config)
-                .map_or(0., |w| w + 2. * theme::ZONE_PAD_X);
-            sample_panes(&picture.rect, sample.items.len(), clock + extra, attached)
+            let c = &page.config;
+            let room =
+                IslandRoom {
+                    clock: DockLook::of(c).measure(renderer, SAMPLE_SCALE * self.scale),
+                    battery: sample.island.power.battery.map(|_| {
+                        theme::BATTERY_WIDTH + if c.dock_battery_percent { 36. } else { 0. }
+                    }),
+                    net_speed: crate::core::net_state::width(c),
+                };
+            crate::ui::dock_layout::miniature(
+                c,
+                room,
+                picture.rect,
+                sample.items.len().min(SAMPLE_ITEMS),
+                SAMPLE_SCALE,
+            )
         });
-        if let Some(sample_layout) = &sample_layout {
-            let pane = |rect| Glass {
+        if let Some(layout) = &sample_layout {
+            glass.extend(layout.groups.iter().map(|&rect| Glass {
                 rect,
-                radius: theme::DOCK_CORNER_RADIUS * SAMPLE_SCALE,
+                radius: theme::DOCK_CORNER_RADIUS * layout.scale,
                 tint: style.tint,
                 rim: Rim::Dock,
-            };
-            if sample_layout.attached {
-                glass.push(pane(sample_layout.dock.union(sample_layout.island)));
-            } else {
-                glass.push(pane(sample_layout.dock));
-                glass.push(pane(sample_layout.island));
-            }
+            }));
         }
         let dialog = Dialog {
             glass: &glass,
@@ -1731,11 +1891,19 @@ impl SettingsWindow {
             ink,
         };
         let on_glass = renderer.ink();
+        let inks = renderer.inks();
         renderer.render_dialog(&mut self.surface, &dialog, |canvas| {
             page.draw(canvas, &glass[0]);
-            if let Some(sample_layout) = &sample_layout {
-                canvas.with(on_glass, SAMPLE_SCALE, |canvas| {
-                    draw_sample(canvas, &glass[1..], sample_layout, sample);
+            if let (Some(sample_layout), Some(preview)) = (&sample_layout, page.layout.preview) {
+                canvas.with(on_glass, sample_layout.scale, |canvas| {
+                    draw_sample(
+                        canvas,
+                        &glass[1..],
+                        sample_layout,
+                        sample,
+                        preview.x + preview.w * 2. / 3.,
+                        inks,
+                    );
                 });
             }
         })?;
@@ -1843,10 +2011,22 @@ mod tests {
                     // Also with the widest clock.
                     let samples = [(true, 40.0), (false, 40.0), (true, 160.0), (false, 160.0)];
                     for (attached, clock) in samples {
-                        let sample = sample_panes(preview, 5, clock, attached);
-                        assert!(contains(preview, &sample.dock));
-                        assert!(contains(preview, &sample.island));
-                        assert!(!overlap(&sample.dock, &sample.island));
+                        let mut c = Config::default();
+                        if !attached {
+                            c.control_pill_style = crate::config::ControlPillStyle::Detached;
+                        }
+                        let sample = crate::ui::dock_layout::miniature(
+                            &c,
+                            IslandRoom {
+                                clock,
+                                ..Default::default()
+                            },
+                            *preview,
+                            5,
+                            SAMPLE_SCALE,
+                        );
+                        assert!(sample.groups.iter().all(|g| contains(preview, g)));
+                        assert_eq!(sample.groups.len(), if attached { 1 } else { 2 });
                     }
                 }
             }
@@ -1896,7 +2076,7 @@ mod tests {
     fn a_page_scrolls_only_if_it_has_to() {
         for tab in Tab::ALL {
             let mut page = page_of(tab, SIZE.1);
-            let is_long = tab == Tab::Launcher;
+            let is_long = matches!(tab, Tab::Launcher | Tab::Dock);
             assert_eq!(page.max_scroll() > 0.0, is_long, "{tab:?}");
             assert_eq!(page.wheel(-1.0) != Reaction::Nothing, is_long);
 
@@ -2017,6 +2197,9 @@ mod tests {
                     }
                     Control::Slider(_) => (Reaction::Applied, 1),
                     Control::Tab(_) | Control::Close => unreachable!("not on a page"),
+                    Control::Chip(_) | Control::ResetLayout => (Reaction::Changed, 0),
+                    Control::Move(_) | Control::Line => (Reaction::Applied, 1),
+                    Control::Split => (Reaction::Applied, 2),
                 };
                 assert_eq!((reaction, changed), (expected, count), "{:?}", part.control);
             }
@@ -2659,5 +2842,28 @@ mod tests {
             after.0 <= before.0 && after.1 <= before.1
         };
         assert!((0..3).any(leaves_nothing), "a handle is left each time");
+    }
+
+    #[test]
+    fn builder_can_cross_the_apps_anchor_split_and_reset() {
+        let mut page = page_of(Tab::Dock, SIZE.1);
+        click(&mut page, Control::Chip(Token::Tray));
+        click(&mut page, Control::Move(false));
+        assert_eq!(
+            &page.config.dock_layout[..5],
+            &[
+                Token::Launcher,
+                Token::Divider,
+                Token::Tray,
+                Token::Divider,
+                Token::Apps
+            ]
+        );
+        click(&mut page, Control::Split);
+        assert_eq!(page.config.dock_layout[3], Token::Gap);
+        click(&mut page, Control::Split);
+        assert_eq!(page.config.dock_layout[3], Token::Divider);
+        click(&mut page, Control::ResetLayout);
+        assert_eq!(page.config, Config::default());
     }
 }

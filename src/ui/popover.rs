@@ -259,6 +259,40 @@ fn depth_of(panes: usize) -> Depth {
     }
 }
 
+/// A uniform transform in physical client pixels, shared with DWM and the shadow.
+#[derive(Clone, Copy)]
+struct Bloom {
+    center: (f32, f32),
+    scale: f32,
+    dy: f32,
+}
+impl Bloom {
+    fn at(center: (f32, f32), reveal: f32, dpi: f32) -> Self {
+        let away = 1. - reveal.clamp(0., 1.);
+        Self {
+            center,
+            scale: 1. - 0.07 * away,
+            dy: 10. * dpi * away,
+        }
+    }
+    fn point(self, x: f32, y: f32) -> (f32, f32) {
+        (
+            self.center.0 + (x - self.center.0) * self.scale,
+            self.center.1 + (y - self.center.1) * self.scale + self.dy,
+        )
+    }
+    fn rect(self, r: RectPx) -> RectPx {
+        let (x, y) = self.point(r.left as f32, r.top as f32);
+        let (u, v) = self.point(r.right as f32, r.bottom as f32);
+        RectPx::new(
+            x.round() as i32,
+            y.round() as i32,
+            u.round() as i32,
+            v.round() as i32,
+        )
+    }
+}
+
 /// A window with glass panes above the dock. Its GPU resources exist only while it
 /// is open.
 pub struct PopoverWindow {
@@ -269,6 +303,10 @@ pub struct PopoverWindow {
     /// See `wide`.
     is_wide: bool,
     light: Option<Rc<LightMap>>,
+    anchor: f32,
+    bloom: bool,
+    smooth: bool,
+    shade: Option<Shade>,
     reveal: Spring1D,
     frame: RectPx,
     /// The part of it that is there. See `limit_to`.
@@ -317,6 +355,10 @@ impl PopoverWindow {
             depth: None,
             is_wide: false,
             light: None,
+            anchor: 0.,
+            bloom: false,
+            smooth: true,
+            shade: None,
             reveal: Spring1D::new(0.0, REVEAL_OMEGA, 0.004),
             frame: RectPx::default(),
             bounds: RectPx::default(),
@@ -376,7 +418,7 @@ impl PopoverWindow {
     /// windows below, until the pane needs it.
     pub fn limit_to(&mut self, part: &RectF) {
         let part = part.to_px(self.dpi_scale);
-        self.window.set_region(&[part]);
+        self.window.set_region(&[self.bloom().rect(part)]);
         self.bounds = part.offset(self.frame.left, self.frame.top);
     }
 
@@ -445,7 +487,14 @@ impl PopoverWindow {
         self.screen = screen;
         self.scale = place.scale;
         self.dpi_scale = dpi_scale;
-        self.window.set_bounds(&self.frame);
+        self.smooth = renderer.smooth;
+        self.bloom = self.smooth && !self.is_wide && self.depth != Some(Depth::TILE);
+        self.anchor = ((place.anchor_x - rect.x) * dpi_scale).clamp(0., self.frame.width() as f32);
+        let mut canvas = self.frame;
+        if self.bloom {
+            canvas.bottom += (10. * dpi_scale).ceil() as i32;
+        }
+        self.window.set_bounds(&canvas);
 
         if self.surface.is_none() {
             let mut surface = renderer.create_surface(self.window.hwnd())?;
@@ -459,6 +508,9 @@ impl PopoverWindow {
                 .map_err(|error| tracing::warn!(%error, "no popover shadow"))
                 .ok();
             self.reveal.snap_to(0.0);
+        }
+        if !self.smooth {
+            self.reveal.snap_to(1.);
         }
         self.reveal.set_target(1.0);
         self.raise(place.dock);
@@ -516,6 +568,7 @@ impl PopoverWindow {
     pub fn hide(&mut self) {
         self.give_back_focus();
         self.window.set_visible(false);
+        self.shade = None;
         self.shadow = None;
         self.surface = None;
         self.light = None;
@@ -527,6 +580,9 @@ impl PopoverWindow {
     /// Lets it disappear within a few frames. The caller hides it when it
     /// `has_faded_out`.
     pub fn fade_out(&mut self) {
+        if !self.smooth {
+            self.reveal.snap_to(0.);
+        }
         self.reveal.set_target(0.0);
     }
 
@@ -539,7 +595,62 @@ impl PopoverWindow {
     }
 
     pub fn tick(&mut self, dt: f32) {
-        self.reveal.tick(dt);
+        if !self.reveal.is_settled() {
+            self.reveal.tick(dt);
+            self.present_transform();
+        }
+    }
+
+    fn bloom(&self) -> Bloom {
+        Bloom::at(
+            (self.anchor, self.frame.height() as f32),
+            if self.bloom { self.opacity() } else { 1. },
+            self.dpi_scale,
+        )
+    }
+
+    pub fn picture_rect(&self, r: RectPx) -> RectPx {
+        self.bloom().rect(r)
+    }
+
+    fn present_transform(&mut self) {
+        let Some(surface) = &self.surface else { return };
+        let t = self.bloom();
+        surface.set_opacity(self.opacity());
+        surface.set_transform(t.center, t.scale, t.dy);
+        let origin = (self.frame.left, self.frame.top);
+        // An HWND can outlive a change to the animation preference. Replace
+        // its old clip even on a snap or after a preview has grown.
+        let part = self.bounds.offset(-origin.0, -origin.1);
+        self.window.set_region(&[t.rect(part)]);
+        if let (Some(shadow), Some(shade)) = (&mut self.shadow, &self.shade) {
+            let mut scene = shade.clone();
+            scene.opacity = self.reveal.value();
+            for (r, radius) in &mut scene.panes {
+                *r = t
+                    .rect(r.offset(-origin.0, -origin.1))
+                    .offset(origin.0, origin.1);
+                *radius *= t.scale;
+            }
+            shadow.show_or_hide(&scene, None);
+        }
+    }
+
+    /// Move a preview within a preallocated envelope. Its swap chain stays the same size.
+    pub fn move_preview(&mut self, rect: RectF) {
+        let dpi = self.dpi_scale;
+        let x = self.screen.left + (rect.x * dpi).round() as i32;
+        let y = self.screen.top + (rect.y * dpi).ceil() as i32;
+        let next = self.frame.offset(x - self.frame.left, y - self.frame.top);
+        if next != self.frame {
+            self.frame = next;
+            let mut bounds = next;
+            if self.bloom {
+                bounds.bottom += (10. * dpi).ceil() as i32;
+            }
+            self.window.move_to(&bounds);
+        }
+        self.limit_to(&RectF::new(0., 0., rect.w, rect.h));
     }
 
     /// Draws a frame with the given panes, in window DIPs. The first one makes the
@@ -554,8 +665,7 @@ impl PopoverWindow {
             return Ok(());
         };
         renderer.render(surface, glass, self.scale, draw)?;
-        surface.set_opacity(self.reveal.value());
-        if let Some(shadow) = &mut self.shadow {
+        if self.shadow.is_some() {
             let on_screen = |pane: &Glass| {
                 let rect = pane.rect.to_px(self.dpi_scale);
                 let rect = rect.offset(self.frame.left, self.frame.top);
@@ -569,8 +679,9 @@ impl PopoverWindow {
                 opacity: self.reveal.value(),
                 screen: self.screen,
             };
-            shadow.show_or_hide(&shade, None);
+            self.shade = Some(shade);
         }
+        self.present_transform();
         // Shown last, so that the first visible frame is complete.
         self.window.set_visible(true);
         Ok(())
@@ -796,5 +907,14 @@ pub(crate) mod tests {
         assert!(!in_order(&popover), "what a foreground change does first");
         popover.raise(dock.hwnd());
         assert!(in_order(&popover));
+    }
+
+    #[test]
+    fn bloom_keeps_the_origin_fixed_and_rests_at_identity() {
+        let b = Bloom::at((180., 200.), 0., 1.5);
+        let p = b.point(180., 200.);
+        assert_eq!(p, (180., 215.));
+        assert!(b.point(0., 0.).0 > 0.);
+        assert_eq!(Bloom::at((180., 200.), 1., 1.5).point(20., 80.), (20., 80.));
     }
 }

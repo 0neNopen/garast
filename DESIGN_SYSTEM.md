@@ -107,7 +107,7 @@ Since Phase 3B, the island has a fourth zone between the Control Center and the 
 | `DOCK_PILL_HEIGHT` | `62.0` *(at `scale = 1.0`)* | Scales proportionally with `config.scale` |
 | `DOCK_BOTTOM_MARGIN` | `6.0` *(configurable `0.0..=24.0`)* | Grounded close to bottom bezel when Windows taskbar is hidden (`>= 10.0` only above visible taskbar) |
 | `DOCK_CORNER_RADIUS` | `20.0` | Smooth squircle-like rounded pill |
-| `CONTROL_ISLAND_GAP` | `10.0` | Horizontal gap between Main Dock Pill and Detached Mini Control & Status Island |
+| `CONTROL_ISLAND_GAP` | `10.0` | Horizontal space at every visible pill split |
 | `CONTROL_ISLAND_HEIGHT` | `62.0` | Matches Main Dock Pill height exactly for clean horizontal alignment |
 | `ICON_BASE_SIZE` / `MAX` | `44.0` / `58.0` (`1.32×` default, `1.0..=1.6`) | Compact resting `8 DIP` gaps — never stretch resting dock with excessive pre-allocated wave voids |
 | `LAUNCHER_ICON_SIZE` | `36.0` (inside `44.0` slot) | Monochrome vector grid icon on far-left; left-click = Glass Launcher, right-click = Glass Power Menu (`Win+X`) |
@@ -176,3 +176,12 @@ Every UI milestone MUST capture cropped desktop screenshots over **white**, **da
 Keep the network values in fixed 64 DIP stacked or 50 DIP compact content slots at unit scale. Use vector arrows and tabular figures. Leave the dock height unchanged. At less than 1 KB/s combined, idle dimming uses the secondary ink of that section. Panel-only mode has no slot or divider. The Wi-Fi list begins with three columns for download, upload and link speed, followed by a neutral hairline for combined traffic.
 
 Test auto ink on a split background in attached and detached layouts. Each running mark and status zone uses local contrast. Keep the theme ink on opaque surfaces and in manual modes. Verify the 24 DIP default clearance and a larger custom value on short screens.
+
+## Phase 6 · Layout and motion details
+
+- Group module chips by pill and engrave divider boundaries. Preserve the single baseline, fixed status widths and clear 10 DIP gaps at unit scale. Local ink must remain legible if a clock or speed badge moves to the opposite side of a split desktop.
+- Fade hover in at the target. Glide the capsule between siblings within a group. Restart at a new group. Use a small neutral-white radial reflection along the inner bevel, quieter on bright glass. Keep the outer shadow neutral.
+- Enter app icons at 72% scale and zero opacity. Press to about 92%. A launch lifts once by about 7 DIPs. A focused single-window mark expands from a 4 DIP dot to a 13 DIP capsule. Multiple marks keep separate centers.
+- Scale the hiding dock toward 96% at the bottom center. A popover starts at 93% scale and 10 DIPs below rest, with the same reveal driving its shadow. Live previews move between icons and crossfade pictures.
+- Overview cards start at their screen positions. Reveal title and close chrome after 35% of the flight. Filtering redirects surviving cards from their current frames. Selection returns faster than entry.
+- Use critically damped springs with exact rest values. Respect reduced motion, client-area animation preferences and Energy Saver. Verify stills on dark, bright and split backgrounds and inspect consecutive transition frames.

@@ -102,6 +102,9 @@ launcher_search_files = true
 # "detached" as its own pill. It holds up to four buttons: the hidden tray icons, the
 # Control Center with Wi-Fi and volume, the battery, and the clock with the calendar.
 control_pill_style = "attached"
+# Use "gap" between floating pills, "divider" for a line within a pill.
+dock_layout = ["launcher", "divider", "apps", "divider", "tray", "divider", "controls", "divider", "net_speed", "divider", "battery", "divider", "clock"]
+smooth_animations = true
 show_tray_button = true
 enable_control_center = true
 show_clock = true
@@ -340,6 +343,8 @@ pub struct Config {
     pub clipboard_auto_paste: bool,
     pub intercept_win_key: bool,
     pub replace_alt_tab: bool,
+    pub dock_layout: Vec<crate::core::dock_layout_config::DockModuleToken>,
+    pub smooth_animations: bool,
     pub control_pill_style: ControlPillStyle,
     pub show_tray_button: bool,
     pub enable_control_center: bool,
@@ -388,6 +393,8 @@ impl Default for Config {
             clipboard_auto_paste: true,
             intercept_win_key: false,
             replace_alt_tab: false,
+            dock_layout: crate::core::dock_layout_config::DEFAULT.to_vec(),
+            smooth_animations: true,
             control_pill_style: ControlPillStyle::default(),
             show_tray_button: true,
             enable_control_center: true,
@@ -452,6 +459,23 @@ impl Config {
         };
         let string = |key: &str| table.get(key).and_then(toml::Value::as_str);
         let text = |key: &str, default: String| string(key).map_or(default, str::to_owned);
+        let dock_layout = crate::core::dock_layout_config::parse(
+            table
+                .get("dock_layout")
+                .and_then(toml::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(toml::Value::as_str),
+        );
+        // Explicit boundaries own the picker. The legacy style still applies
+        // to omitted layouts and to the unchanged template.
+        let control_pill_style = if dock_layout == crate::core::dock_layout_config::DEFAULT {
+            choice(string("control_pill_style"), defaults.control_pill_style)
+        } else if dock_layout.contains(&crate::core::dock_layout_config::DockModuleToken::Gap) {
+            ControlPillStyle::Detached
+        } else {
+            ControlPillStyle::Attached
+        };
         Ok(Self {
             scale: number("scale", defaults.scale, 0.70, 1.40),
             top_clearance_dip: number("top_clearance_dip", defaults.top_clearance_dip, 0., 300.),
@@ -499,7 +523,9 @@ impl Config {
             clipboard_auto_paste: flag("clipboard_auto_paste", defaults.clipboard_auto_paste),
             intercept_win_key: flag("intercept_win_key", defaults.intercept_win_key),
             replace_alt_tab: flag("replace_alt_tab", defaults.replace_alt_tab),
-            control_pill_style: choice(string("control_pill_style"), defaults.control_pill_style),
+            dock_layout,
+            smooth_animations: flag("smooth_animations", true),
+            control_pill_style,
             show_tray_button: flag("show_tray_button", defaults.show_tray_button),
             enable_control_center: flag("enable_control_center", defaults.enable_control_center),
             show_dock_net_speed: flag("show_dock_net_speed", defaults.show_dock_net_speed),
@@ -574,6 +600,17 @@ impl Config {
             ("clipboard_auto_paste", flag(self.clipboard_auto_paste)),
             ("intercept_win_key", flag(self.intercept_win_key)),
             ("replace_alt_tab", flag(self.replace_alt_tab)),
+            (
+                "dock_layout",
+                toml::Value::Array(
+                    self.dock_layout
+                        .iter()
+                        .map(|t| toml::Value::from(t.key()))
+                        .collect(),
+                )
+                .to_string(),
+            ),
+            ("smooth_animations", flag(self.smooth_animations)),
             ("control_pill_style", text(self.control_pill_style.as_str())),
             ("show_tray_button", flag(self.show_tray_button)),
             ("enable_control_center", flag(self.enable_control_center)),
@@ -802,6 +839,8 @@ intercept_win_key = true
 replace_alt_tab = true
 minimize_animation = false
 control_pill_style = "detached"
+dock_layout = ["clock","gap","apps"]
+smooth_animations = false
 show_tray_button = false
 enable_control_center = false
 show_dock_net_speed = false
@@ -848,6 +887,10 @@ debug_log = true
             intercept_win_key: true,
             replace_alt_tab: true,
             minimize_animation: false,
+            dock_layout: crate::core::dock_layout_config::parse(
+                ["clock", "gap", "apps"].into_iter(),
+            ),
+            smooth_animations: false,
             control_pill_style: ControlPillStyle::Detached,
             show_tray_button: false,
             enable_control_center: false,

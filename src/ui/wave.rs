@@ -609,4 +609,19 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn three_pills_follow_one_spectrum() {
+        let third = RectF {
+            x: ISLAND.right() + 10.,
+            ..ISLAND
+        };
+        let pills = [DOCK, ISLAND, third];
+        let shapes = bodies(&music(0.1), &scene(&pills)).unwrap();
+        assert_eq!(shapes.len(), 3);
+        for (body, pill) in shapes.iter().zip(pills) {
+            assert_eq!(body.pill, pill);
+            assert!(body.edge.is_some());
+        }
+    }
 }

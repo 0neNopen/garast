@@ -31,3 +31,5 @@ pub mod switcher_state;
 pub mod symbol;
 pub mod system_catalog;
 pub mod text_field;
+
+pub mod dock_layout_config;

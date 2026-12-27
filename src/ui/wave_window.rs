@@ -150,6 +150,11 @@ impl WaveWindow {
     }
 
     /// Whether it shows the glass of the dock right now.
+    pub fn follow_dock(&self, center: (f32, f32), scale: f32, opacity: f32) {
+        super::compositor::transform(&self.root, center, scale, 0.);
+        let _ = self.root.SetOpacity(opacity);
+    }
+
     pub fn is_up(&self) -> bool {
         self.is_up
     }

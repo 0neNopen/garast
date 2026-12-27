@@ -34,7 +34,7 @@ const EDGE_STRIP_OVERHANG: f32 = 40.0;
 /// The least space between an icon and a popover that a click has opened.
 const WAVE_CLEARANCE: f32 = 2.0;
 
-/// The Mini Control & Status Island: up to four buttons side by side.
+use crate::core::dock_layout_config::{self as modules, DockModuleToken as Token};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IslandFrame {
     pub style: ControlPillStyle,
@@ -63,6 +63,7 @@ pub struct IslandRoom {
 /// Everything about the dock that does not depend on the apps in it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DockFrame {
+    pub order: [Token; 13],
     pub scale: f32,
     /// `bottom_margin_dip`. The scale does not change it.
     pub bottom_margin: f32,
@@ -80,7 +81,9 @@ impl DockFrame {
             style: config.control_pill_style,
             tray: config.show_tray_button,
             controls: config.enable_control_center,
-            net_speed: room.net_speed,
+            net_speed: room
+                .net_speed
+                .filter(|_| crate::core::net_state::width(config).is_some()),
             battery: room.battery.filter(|_| config.show_dock_battery),
             clock: config.show_clock.then_some(room.clock),
         };
@@ -88,6 +91,12 @@ impl DockFrame {
             island.net_speed.is_some() || island.battery.is_some() || island.clock.is_some();
         let has_zones = island.tray || island.controls || has_text;
         Self {
+            order: {
+                let mut order = [Token::Divider; 13];
+                let tokens = modules::collapse(&config.dock_layout, |_| true);
+                order[..tokens.len()].copy_from_slice(&tokens);
+                order
+            },
             scale: config.scale,
             bottom_margin: config.bottom_margin_dip,
             above_taskbar,
@@ -142,6 +151,7 @@ impl DockFrame {
 /// What tells below an icon how many windows its app has, up to three of them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Dots {
+    pub width: f32,
     pub count: usize,
     /// The middle of all of them.
     pub cx: f32,
@@ -182,9 +192,15 @@ pub struct IslandLayout {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DockLayoutSnapshot {
+    pub capsule: crate::core::animation::HoverCapsule,
+    pub reflection: crate::core::animation::Reflection,
     /// The requested scale, reduced when the row would not fit the monitor.
     pub scale: f32,
     pub pill: RectF,
+    pub groups: Vec<RectF>,
+    pub lifted: Option<RectF>,
+    pub leaving: Vec<(String, String, RectF, f32)>,
+    pub rising: Vec<RectF>,
     pub launcher: Option<RectF>,
     pub icons: Vec<RectF>,
     /// The same without the wave, for files that are dropped.
@@ -205,6 +221,49 @@ pub struct DockLayoutSnapshot {
     viewport_h: f32,
 }
 
+/// The composition root, its input region and shadow share one bottom pivot.
+#[derive(Clone, Copy, Debug)]
+pub struct DockPose {
+    center: (f32, f32),
+    pub scale: f32,
+    pub opacity: f32,
+}
+
+impl DockPose {
+    pub fn new(center: (f32, f32), slide: f32) -> Self {
+        let t = slide.clamp(0., 1.);
+        Self {
+            center,
+            scale: 1. - 0.04 * t,
+            opacity: 1. - t * t * (3. - 2. * t),
+        }
+    }
+
+    pub fn rect(self, r: RectF) -> RectF {
+        if self.scale == 1. {
+            return r;
+        }
+        let (x, y) = self.center;
+        RectF::new(
+            x + (r.x - x) * self.scale,
+            y + (r.y - y) * self.scale,
+            r.w * self.scale,
+            r.h * self.scale,
+        )
+    }
+
+    pub fn unproject(self, point: (f32, f32)) -> (f32, f32) {
+        if self.scale == 1. {
+            return point;
+        }
+        let (x, y) = self.center;
+        (
+            x + (point.0 - x) / self.scale,
+            y + (point.1 - y) / self.scale,
+        )
+    }
+}
+
 /// What a pill holds.
 #[derive(Debug, Clone, Copy)]
 enum Part {
@@ -214,6 +273,7 @@ enum Part {
     Zone(DockTarget),
     Divider,
     /// Between pinned and running apps. It moves with them.
+    Boundary,
     AppDivider,
 }
 
@@ -289,44 +349,6 @@ impl Strip {
         self.parts.push((part, gap, 1.0, height));
     }
 
-    /// Adds the zones of the island, with dividers between them.
-    fn push_island(&mut self, island: &IslandFrame) {
-        const PAD: f32 = theme::ZONE_PAD_X;
-        const GAP: f32 = theme::CONTROL_ICON_GAP;
-        const ICON: f32 = theme::CONTROL_ICON_SIZE;
-        let mut zones = Vec::new();
-        if island.tray {
-            const SIDE: f32 = theme::TRAY_ICON_SIZE;
-            zones.push((DockTarget::Tray, vec![(PAD, SIDE, SIDE)]));
-        }
-        if island.controls {
-            let icons = [PAD, GAP, GAP].map(|gap| (gap, ICON, ICON));
-            zones.push((DockTarget::Controls, icons.to_vec()));
-        }
-        let boxes = [
-            (DockTarget::NetSpeed, island.net_speed),
-            (DockTarget::Battery, island.battery),
-            (DockTarget::Clock, island.clock),
-        ];
-        for (target, width) in boxes {
-            let pad = if target == DockTarget::NetSpeed {
-                6.
-            } else {
-                PAD
-            };
-            zones.extend(width.map(|width| (target, vec![(pad, width, ICON_REST)])));
-        }
-        for (index, (target, content)) in zones.into_iter().enumerate() {
-            if index > 0 {
-                self.push_divider(Part::Divider, self.end);
-            }
-            self.end = content[0].0;
-            let parts = content.into_iter();
-            let parts = parts.map(|(gap, w, h)| (Part::Zone(target), gap, w, h));
-            self.parts.extend(parts);
-        }
-    }
-
     /// Adds the app icons with their current sizes. While the wave passes, all
     /// gaps close up by the same amount, so that nothing else moves.
     fn push_apps(&mut self, sizes: &[f32], pinned: usize, magnification: f32) {
@@ -346,7 +368,6 @@ impl Strip {
         const PADDING: f32 = theme::DOCK_PAD_X - theme::ICON_GAP;
         let mut before = PADDING + gap;
         if !self.parts.is_empty() {
-            self.push_divider(Part::Divider, theme::ICON_GAP);
             before = gap;
         }
         for (index, size) in sizes.iter().enumerate() {
@@ -371,25 +392,95 @@ impl Strip {
     }
 }
 
-/// The dock without a detached island.
-fn dock_strip(sizes: &[f32], pinned: usize, frame: &DockFrame) -> Strip {
-    let mut strip = Strip::new(theme::DOCK_PAD_X);
-    if frame.launcher {
-        strip.push(Part::Launcher, theme::DOCK_PAD_X, ICON_REST);
+/// The module strip is also used by the Settings preview.
+fn strips(sizes: &[f32], pinned: usize, frame: &DockFrame) -> Vec<Strip> {
+    let mut order = frame.order;
+    let island = frame.island;
+    if order == modules::DEFAULT && island.is_some_and(|i| is_detached(&i)) {
+        order[3] = Token::Gap;
     }
-    if !sizes.is_empty() {
-        strip.push_apps(sizes, pinned, frame.magnification);
-    }
-    if let Some(island) = frame.island.filter(|island| !is_detached(island)) {
-        if !strip.parts.is_empty() {
-            // The end of the pill has moved away.
-            let gap = strip.end - theme::DOCK_PAD_X + theme::ICON_GAP;
-            strip.push_divider(Part::Divider, gap);
+    let visible = modules::collapse(&order, |t| match t {
+        Token::Launcher => frame.launcher,
+        Token::Apps => !sizes.is_empty(),
+        _ => island.is_some_and(|i| match t {
+            Token::Tray => i.tray,
+            Token::Controls => i.controls,
+            Token::NetSpeed => i.net_speed.is_some(),
+            Token::Battery => i.battery.is_some(),
+            Token::Clock => i.clock.is_some(),
+            _ => false,
+        }),
+    });
+    let mut strips = Vec::new();
+    for group in visible.split(|t| *t == Token::Gap) {
+        let mut strip = Strip::new(theme::DOCK_PAD_X);
+        let mut line = false;
+        let mut prev = None;
+        for &module in group {
+            if module == Token::Divider {
+                line = true;
+                continue;
+            }
+            if let Some(before) = prev {
+                let pad = if matches!(before, Token::Launcher | Token::Apps) {
+                    strip.end - theme::DOCK_PAD_X + theme::ICON_GAP
+                } else {
+                    strip.end
+                };
+                if line {
+                    strip.push_divider(Part::Divider, pad);
+                } else {
+                    strip.push(Part::Boundary, pad, 0.);
+                }
+            }
+            match module {
+                Token::Launcher => {
+                    strip.push(
+                        Part::Launcher,
+                        if prev.is_some() {
+                            theme::ICON_GAP
+                        } else {
+                            theme::DOCK_PAD_X
+                        },
+                        ICON_REST,
+                    );
+                    strip.end = theme::DOCK_PAD_X;
+                }
+                Token::Apps => strip.push_apps(sizes, pinned, frame.magnification),
+                _ => {
+                    let i = island.unwrap();
+                    let zone = Part::Zone(module.target().unwrap());
+                    let pad = if module == Token::NetSpeed {
+                        6.
+                    } else {
+                        theme::ZONE_PAD_X
+                    };
+                    strip.end = pad;
+                    match module {
+                        Token::Tray => strip.push(zone, pad, theme::TRAY_ICON_SIZE),
+                        Token::Controls => {
+                            for space in [pad, theme::CONTROL_ICON_GAP, theme::CONTROL_ICON_GAP] {
+                                strip.push(zone, space, theme::CONTROL_ICON_SIZE);
+                            }
+                        }
+                        _ => {
+                            let width = match module {
+                                Token::Clock => i.clock,
+                                Token::NetSpeed => i.net_speed,
+                                _ => i.battery,
+                            };
+                            strip.parts.push((zone, pad, width.unwrap(), ICON_REST));
+                        }
+                    }
+                }
+            }
+            prev = Some(module);
+            line = false;
         }
-        strip.push_island(&island);
+        strip.center();
+        strips.push(strip);
     }
-    strip.center();
-    strip
+    strips
 }
 
 fn is_detached(island: &IslandFrame) -> bool {
@@ -400,6 +491,7 @@ fn is_detached(island: &IslandFrame) -> bool {
 struct Row {
     scale: f32,
     pill: RectF,
+    groups: Vec<RectF>,
     launcher: Option<RectF>,
     icons: Vec<RectF>,
     /// Between two neighboring icons, right now.
@@ -417,14 +509,7 @@ fn layout_row(
     (viewport_w, viewport_h): (f32, f32),
     slide: f32,
 ) -> Row {
-    let mut strips = vec![dock_strip(sizes, pinned, frame)];
-    let detached = frame.island.filter(is_detached);
-    if let Some(island) = &detached {
-        let mut strip = Strip::new(0.0);
-        strip.push_island(island);
-        strip.center();
-        strips.push(strip);
-    }
+    let strips = strips(sizes, pinned, frame);
     let gaps = theme::CONTROL_ISLAND_GAP * (strips.len() - 1) as f32;
     let total = strips.iter().map(Strip::width).sum::<f32>() + gaps;
     let fit = (viewport_w - 2.0 * SCREEN_MARGIN) / total;
@@ -512,6 +597,16 @@ fn layout_row(
     let mut zones: Vec<Zone> = Vec::new();
     for (strip, pill) in strips.iter().zip(&pills) {
         let parent = place(*pill, &origin);
+        // The empty layout retains a reference baseline for edge activation only.
+        if strip.parts.is_empty() {
+            continue;
+        }
+        row.groups.push(parent);
+        if strip.parts.iter().any(|p| matches!(p.0, Part::App)) {
+            row.pill = parent;
+            row.icon_gap = strip.icon_gap * s;
+        }
+        let mut in_zone = false;
         // Where the next zone begins.
         let mut left = parent.x;
         let leaves = tree.children(*pill).expect(VALID);
@@ -521,33 +616,39 @@ fn layout_row(
                 Part::Launcher => row.launcher = Some(rect),
                 Part::App => row.icons.push(rect),
                 Part::AppDivider => row.app_divider = Some(rect),
-                Part::Divider => {
-                    row.dividers.push(rect);
-                    if let Some(zone) = zones.last_mut() {
+                Part::Boundary | Part::Divider => {
+                    if matches!(part, Part::Divider) {
+                        row.dividers.push(rect);
+                    }
+                    if let Some(zone) = zones.last_mut().filter(|_| in_zone) {
                         zone.area.w = rect.x - zone.area.x;
                     }
+                    in_zone = false;
                     left = rect.right();
                 }
-                Part::Zone(target) => match zones.last_mut() {
-                    Some(zone) if zone.target == target => zone.content.push(rect),
-                    // Up to the end of the pill, unless a divider follows.
-                    _ => zones.push(Zone {
-                        target,
-                        area: RectF {
-                            x: left,
-                            w: parent.right() - left,
-                            ..parent
-                        },
-                        content: vec![rect],
-                    }),
-                },
+                Part::Zone(target) => {
+                    in_zone = true;
+                    match zones.last_mut() {
+                        Some(zone) if zone.target == target => zone.content.push(rect),
+                        // Up to the end of the pill, unless a divider follows.
+                        _ => zones.push(Zone {
+                            target,
+                            area: RectF {
+                                x: left,
+                                w: parent.right() - left,
+                                ..parent
+                            },
+                            content: vec![rect],
+                        }),
+                    }
+                }
             }
         }
     }
     let areas = zones.iter().map(|zone| zone.area);
     row.island = areas.reduce(RectF::union).map(|area| IslandLayout {
         area,
-        detached: detached.is_some(),
+        detached: strips.len() > 1,
         zones,
     });
     row
@@ -594,8 +695,10 @@ pub fn wave(
 /// The row as it rests on screen, whatever the dock is doing right now.
 pub fn resting_bounds(state: &DockState, frame: &DockFrame, viewport: (f32, f32)) -> RectF {
     let row = resting_row(state, frame, viewport, 0.0);
-    let island = row.island.map_or(row.pill, |island| island.area);
-    row.pill.union(island)
+    row.groups
+        .into_iter()
+        .reduce(RectF::union)
+        .unwrap_or(row.pill)
 }
 
 /// Where the bottom edge of a popover goes: close to the pill. Only a preview
@@ -615,6 +718,52 @@ pub fn popover_bottom(
     }
 }
 
+/// Use the same taffy row and fit rules inside the Appearance card.
+pub fn miniature(
+    config: &Config,
+    room: IslandRoom,
+    picture: RectF,
+    count: usize,
+    scale: f32,
+) -> DockLayoutSnapshot {
+    let mut frame = DockFrame::of(config, false, room);
+    frame.scale = scale;
+    frame.bottom_margin = 0.;
+    let mut r = layout_row(&vec![ICON_REST; count], count, &frame, (picture.w, 0.), 0.);
+    let dy = picture.center_y() - r.pill.center_y();
+    let shift = |p: &mut RectF| {
+        p.x += picture.x;
+        p.y += dy;
+    };
+    shift(&mut r.pill);
+    for p in r
+        .groups
+        .iter_mut()
+        .chain(&mut r.icons)
+        .chain(&mut r.dividers)
+        .chain(&mut r.launcher)
+    {
+        shift(p);
+    }
+    if let Some(i) = &mut r.island {
+        shift(&mut i.area);
+        for z in &mut i.zones {
+            shift(&mut z.area);
+            z.content.iter_mut().for_each(shift);
+        }
+    }
+    DockLayoutSnapshot {
+        scale: r.scale,
+        pill: r.pill,
+        groups: r.groups,
+        icons: r.icons,
+        launcher: r.launcher,
+        island: r.island,
+        dividers: r.dividers,
+        ..Default::default()
+    }
+}
+
 pub fn compute_dock_layout(
     state: &DockState,
     frame: &DockFrame,
@@ -627,6 +776,7 @@ pub fn compute_dock_layout(
     let Row {
         scale: s,
         pill,
+        groups,
         launcher,
         icons: rest_icons,
         mut dividers,
@@ -657,6 +807,14 @@ pub fn compute_dock_layout(
                 count,
                 cx: icon.center_x(),
                 cy: pill.bottom() - (theme::DOT_BOTTOM_INSET + theme::DOT_SIZE_ACTIVE / 2.0) * s,
+                width: (diameter
+                    + item.motion.focus()
+                        * if count == 1 {
+                            13. - diameter
+                        } else {
+                            (theme::DOTS_STEP - 1. - diameter).max(0.)
+                        })
+                    * s,
                 diameter: diameter * s,
                 step: theme::DOTS_STEP * s,
                 focused: item.focused,
@@ -719,7 +877,21 @@ pub fn compute_dock_layout(
     DockLayoutSnapshot {
         scale: s,
         pill,
+        groups,
         launcher,
+        leaving: vec![],
+        rising: state
+            .items()
+            .iter()
+            .zip(&icons)
+            .filter_map(|(item, icon)| {
+                let rise = item.motion.rise() * s;
+                (rise > 0.).then_some(RectF {
+                    y: icon.y - rise,
+                    ..*icon
+                })
+            })
+            .collect(),
         icons,
         rest_icons,
         dividers,
@@ -729,6 +901,9 @@ pub fn compute_dock_layout(
         drop_indicator,
         drop_ring,
         drag_icon,
+        capsule: Default::default(),
+        reflection: Default::default(),
+        lifted: None,
         margin: frame.margin(),
         above_taskbar: frame.above_taskbar,
         viewport_h,
@@ -750,8 +925,31 @@ impl DockLayoutSnapshot {
 
     /// All pills of the dock from left to right.
     pub fn pills(&self) -> Vec<RectF> {
-        let first = std::iter::once(self.pill);
-        first.chain(self.island_pill()).collect()
+        self.groups.clone()
+    }
+
+    pub fn target_rect(&self, t: DockTarget) -> Option<RectF> {
+        match t {
+            DockTarget::Launcher => self.launcher,
+            DockTarget::App(i) => self.icons.get(i).copied(),
+            _ => self.zone(t).map(|z| z.area),
+        }
+    }
+
+    pub fn module_rect(&self, t: Token) -> Option<RectF> {
+        if t == Token::Apps {
+            self.rest_icons.iter().copied().reduce(RectF::union)
+        } else {
+            self.target_rect(t.target()?)
+        }
+    }
+
+    pub fn bounds(&self) -> RectF {
+        self.groups
+            .iter()
+            .copied()
+            .reduce(RectF::union)
+            .unwrap_or(self.pill)
     }
 
     /// What is at a point. Gaps belong to the nearest icon, and everything
@@ -761,16 +959,23 @@ impl DockLayoutSnapshot {
             return None;
         }
         let in_pill = y >= self.pill.y;
-        if let Some(IslandLayout { area, zones, .. }) = &self.island {
-            if in_pill && x >= area.x && x < area.right() {
-                // The divider belongs to the zone on its left side.
-                let mut zones = zones.iter().rev();
-                return zones.find(|zone| x >= zone.area.x).map(|zone| zone.target);
+        if in_pill && self.groups.iter().any(|p| x >= p.x && x < p.right()) {
+            for z in self.island.iter().flat_map(|i| &i.zones) {
+                if x >= z.area.x && x < z.area.right() + self.scale {
+                    return Some(z.target);
+                }
             }
         }
         let half_gap = theme::ICON_GAP * self.scale / 2.0;
         if let Some(launcher) = &self.launcher {
-            if in_pill && x >= self.pill.x && x < launcher.right() + half_gap {
+            let parent = self
+                .groups
+                .iter()
+                .find(|p| p.x <= launcher.x && p.right() >= launcher.right())?;
+            if in_pill
+                && x >= (launcher.x - theme::DOCK_PAD_X * self.scale).max(parent.x)
+                && x < (launcher.right() + half_gap).min(parent.right())
+            {
                 return Some(DockTarget::Launcher);
             }
         }
@@ -827,7 +1032,7 @@ impl DockLayoutSnapshot {
     /// The horizontal range of the edge strip: the whole row and a bit more.
     fn edge_strip_x(&self) -> (f32, f32) {
         let overhang = EDGE_STRIP_OVERHANG * self.scale;
-        let row = self.pill.union(self.island_pill().unwrap_or(self.pill));
+        let row = self.bounds();
         ((row.x - overhang).max(0.0), row.right() + overhang)
     }
 
@@ -839,20 +1044,24 @@ impl DockLayoutSnapshot {
         let (left, right) = self.edge_strip_x();
         let strip_top = self.viewport_h - self.edge_strip_height();
         let on_strip = y >= strip_top && y < self.viewport_h && x >= left && x < right;
-        is_over(self.pill)
-            || self.island_pill().is_some_and(is_over)
-            || on_strip
-            || self.hit_test(x, y).is_some()
+        self.groups.iter().copied().any(is_over) || on_strip || self.hit_test(x, y).is_some()
     }
 
-    /// Rectangles that form the window region while the dock is shown. The gap
-    /// between the two pills is in none of them, so clicks there reach the window
-    /// below.
+    /// Rectangles that form the window region. Gaps remain click-through.
     ///
     /// `engaged` extends them to the edge strip, so that a pointer resting there
     /// does not count as having left the dock. The region is never empty, even
     /// while the pills are still below the canvas.
     pub fn region_rects_px(&self, dpi_scale: f32, engaged: bool) -> Vec<RectPx> {
+        self.presented_region_px(dpi_scale, engaged, DockPose::new((0., 0.), 0.))
+    }
+
+    pub fn presented_region_px(
+        &self,
+        dpi_scale: f32,
+        engaged: bool,
+        pose: DockPose,
+    ) -> Vec<RectPx> {
         let down_to_the_edge = |mut pill: RectF| {
             if engaged {
                 pill.h = pill.h.max(self.viewport_h - pill.y);
@@ -863,25 +1072,28 @@ impl DockLayoutSnapshot {
         let raised = raised.copied().reduce(RectF::union);
         let dragged = self.drag_icon.map(|(_, rect)| rect);
         let canvas_bottom = (self.viewport_h * dpi_scale).round() as i32;
-        let mut region: Vec<RectPx> = [
-            Some(down_to_the_edge(self.pill)),
-            self.island_pill().map(down_to_the_edge),
-            raised,
-            dragged,
-            self.tooltip,
-        ]
-        .into_iter()
-        .flatten()
-        .map(|rect| {
-            let px = rect.to_px(dpi_scale);
-            RectPx {
-                top: px.top.max(0),
-                bottom: px.bottom.min(canvas_bottom),
-                ..px
-            }
-        })
-        .filter(|px| px.width() > 0 && px.height() > 0)
-        .collect();
+        let mut region: Vec<RectPx> = self
+            .groups
+            .iter()
+            .copied()
+            .map(down_to_the_edge)
+            .chain(self.rising.iter().copied())
+            .chain(self.leaving.iter().map(|a| a.2))
+            .chain(
+                [raised, dragged, self.lifted, self.tooltip]
+                    .into_iter()
+                    .flatten(),
+            )
+            .map(|rect| {
+                let px = pose.rect(rect).to_px(dpi_scale);
+                RectPx {
+                    top: px.top.max(0),
+                    bottom: px.bottom.min(canvas_bottom),
+                    ..px
+                }
+            })
+            .filter(|px| px.width() > 0 && px.height() > 0)
+            .collect();
         if engaged || region.is_empty() {
             region.push(self.edge_strip_px(dpi_scale));
         }
@@ -1279,7 +1491,10 @@ mod tests {
             assert_no_overlap(&layout, "dividers");
         }
         let empty = layout(&dock(0, 0), &bare());
-        assert!(near(empty.pill.w, 62.0), "an empty dock is still a pill");
+        assert!(
+            empty.pills().is_empty(),
+            "no empty glass even when every module is hidden"
+        );
         let launcher = layout(
             &dock(0, 0),
             &DockFrame {
@@ -2184,5 +2399,125 @@ mod tests {
             assert!(near(sizes[2], 44.0 * 1.32), "unscaled, like the springs");
             assert!(sizes[1] > 49.0 && near(sizes[1], sizes[3]));
         }
+    }
+
+    #[test]
+    fn hide_pose_preserves_the_gap_and_covers_each_scaled_pane() {
+        let c = Config::parse("dock_layout=['clock','gap','apps','gap','controls']").unwrap();
+        let row = layout(&dock(8, 1), &DockFrame::of(&c, false, ROOM));
+        let pivot = (960., 128.);
+        let pose = DockPose::new(pivot, 0.5);
+        assert!(near(pose.scale, 0.98) && near(pose.opacity, 0.5));
+        let r = row.presented_region_px(1.5, false, pose);
+        assert_eq!(r.len(), 3);
+        for (pill, px) in row.groups.iter().zip(&r) {
+            let center = pivot.0 + (pill.center_x() - pivot.0) * 0.98;
+            assert!(((px.left + px.right) as f32 * 0.5 - center * 1.5).abs() <= 1.);
+        }
+        assert!(r.windows(2).all(|p| p[0].right < p[1].left));
+        assert_eq!(
+            row.presented_region_px(1.5, false, DockPose::new(pivot, 0.)),
+            row.region_rects_px(1.5, false)
+        );
+    }
+
+    #[test]
+    fn disabled_badge_collapses_even_with_a_cached_measurement() {
+        let c = Config {
+            show_dock_net_speed: false,
+            dock_layout: vec![Token::NetSpeed, Token::Gap, Token::Apps],
+            ..Default::default()
+        };
+        let frame = DockFrame::of(
+            &c,
+            false,
+            IslandRoom {
+                net_speed: Some(64.),
+                ..ROOM
+            },
+        );
+        let snapshot = layout(&dock(1, 0), &frame);
+        assert_eq!(snapshot.pills().len(), 1);
+        assert!(snapshot.zone(DockTarget::NetSpeed).is_none());
+    }
+
+    #[test]
+    fn arbitrary_groups_hit_and_hold_their_width() {
+        for splits in [0, 1, 2, 3] {
+            let mut c=Config::parse(r#"dock_layout=["clock","gap","launcher","divider","apps","gap","tray","controls","gap","battery"]"#).unwrap();
+            let mut left = splits;
+            for token in &mut c.dock_layout {
+                if *token == Token::Gap {
+                    if left == 0 {
+                        *token = Token::Divider;
+                    } else {
+                        left -= 1;
+                    }
+                }
+            }
+            let frame = DockFrame::of(&c, false, ROOM);
+            let mut state = dock(4, 2);
+            let a = layout(&state, &frame);
+            let pills = a.pills();
+            assert_eq!(pills.len(), splits + 1);
+            for pair in pills.windows(2) {
+                assert_eq!(
+                    a.hit_test((pair[0].right() + pair[1].x) * 0.5, pair[0].center_y()),
+                    None
+                );
+            }
+            for t in [
+                DockTarget::Clock,
+                DockTarget::Tray,
+                DockTarget::Controls,
+                DockTarget::Battery,
+                DockTarget::Launcher,
+                DockTarget::App(1),
+            ] {
+                let r = a.target_rect(t).unwrap();
+                assert_eq!(a.hit_test(r.center_x(), r.center_y()), Some(t));
+            }
+            point(&mut state, &frame, 1920., a.icons[2].center_x());
+            let b = layout(&state, &frame);
+            assert_eq!(pills, b.pills());
+            assert_eq!(a.island, b.island);
+        }
+    }
+
+    #[test]
+    fn alt_drag_uses_the_original_centers() {
+        let c = Config::default();
+        let a = layout(&dock(4, 0), &frame());
+        let x = a.zone(DockTarget::Clock).unwrap().area.center_x();
+        let mut drag =
+            crate::ui::dock_motion::ModuleDrag::start(&c, &a, DockTarget::Clock, x).unwrap();
+        assert_eq!(drag.position(x), modules::DEFAULT);
+        let launcher = a.launcher.unwrap().center_x();
+        assert_eq!(drag.position(launcher)[0], Token::Clock);
+        assert_eq!(drag.position(x), modules::DEFAULT);
+        assert!(crate::ui::dock_motion::ModuleDrag::start(&c, &a, DockTarget::App(0), x).is_none());
+    }
+
+    #[test]
+    fn reflow_retains_departures_only_during_the_spring() {
+        let mut s = dock(2, 2);
+        let from = layout(&s, &frame());
+        let keys: Vec<_> = s
+            .items()
+            .iter()
+            .map(|item| (item.key().into(), item.name().into()))
+            .collect();
+        s = dock(2, 1);
+        let mut to = layout(&s, &frame());
+        let goal = to.groups[0].w;
+        let mut r = crate::ui::dock_motion::Reflow::reconcile(&from, &keys, s.items());
+        r.tick(0.03);
+        r.apply(&mut to);
+        assert!(to.groups[0].w > goal && to.groups[0].w < from.groups[0].w);
+        assert_eq!(to.leaving.len(), 1);
+        for _ in 0..30 {
+            r.tick(0.016);
+        }
+        assert!(!r.tick(0.016));
     }
 }

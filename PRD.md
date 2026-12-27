@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD) — `rust-dock`
 
-**Version** 3.0 · Phases 1–4 shipped · Phase 5 in review
+**Version** 3.1 · Phases 1–5 shipped · Phase 6 in review
 **Date:** 2026-12-26  
 **Platform:** Windows 11 x86_64 (Primary target: Windows 11 Home 26H2)  
 
@@ -269,3 +269,13 @@ Every Phase 3 feature is **opt-in / event-driven** so idle overhead remains `0.0
 - **32 · Network.** Show stacked byte rates by default, with compact and panel-only alternatives, bit units and idle dimming. Reserve a fixed slot for each visible style. Enable 1 Hz sampling only for a connected, unlocked session with a visible consumer. Discard stale deltas after five seconds. Show 30 samples and link speed in the Wi-Fi list.
 - **33 · Standalone layout.** Honor per-monitor top clearance and optional executable exclusions. Preserve existing settings and tolerate unknown keys.
 - **34 · Contrast.** On a split desktop, both island styles must keep the launcher, running marks and every status section readable at once. Fixed text modes must remain unchanged.
+
+## Phase 6 acceptance criteria
+
+- **35 · Modular dock.** Users can reorder modules across Apps with Alt-drag or the Dock builder. Apps occurs once. Unknown tokens and repeated modules are safe. Visibility and hardware determine which slots occupy space. Each split is a real gap. With unchanged content, magnification and digit changes leave every pill in place. Test one, two, three and more groups, including reordered popover anchors and local contrast.
+- **36 · Hover and reflection.** The dock, Settings navigation and pickers, and Clipboard tabs share a spring highlight. The first hover fades in at the target. Leaving ends the highlight and the neutral dock or Control Center rim reflection.
+- **37 · Dock motion.** Opening and closing apps, reordering modules and changing visibility reflow the dock. Press, launch and focus each have distinct feedback. Auto-hide and dodge scale and fade around the bottom center.
+- **38 · Popovers.** Open toward the invoking control, respect clearance and reverse the reveal on ordinary dismissal. Adjacent live previews keep one host and interpolate position and size. Retire old thumbnails when the transition finishes.
+- **39 · Overview.** Visible frames and minimized app icons provide origins. The live pictures travel with their cards. Filtering keeps the identities of survivors. Selecting a window returns its card before activation. Closing releases the stage, thumbnails and shadow.
+
+Smooth motion defaults on. With reduced motion or Energy Saver, the same controls, hit targets and results remain available. No animation creates an idle polling loop. Measure an idle dock separately from periodic network sampling.

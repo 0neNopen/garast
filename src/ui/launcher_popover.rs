@@ -1012,6 +1012,11 @@ impl LauncherPopover {
         })
     }
 
+    pub fn dismiss(&mut self) {
+        self.window.give_back_focus();
+        self.window.fade_out();
+    }
+
     pub fn window(&self) -> &PopoverWindow {
         &self.window
     }
@@ -1172,7 +1177,11 @@ impl LauncherPopover {
     }
 
     pub fn needs_animation_tick(&self) -> bool {
-        self.window.needs_animation_tick() || self.page.as_ref().is_some_and(Page::is_moving)
+        self.window.needs_animation_tick() || self.content_is_moving()
+    }
+
+    pub fn content_is_moving(&self) -> bool {
+        self.page.as_ref().is_some_and(Page::is_moving)
     }
 
     pub fn tick(&mut self, dt: f32) {

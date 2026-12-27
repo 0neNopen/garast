@@ -26,6 +26,7 @@ use rust_dock::core::calendar::LocalTime;
 use rust_dock::core::clipboard_state::{ClipId, ClipImage, ClipKind, ClipboardState};
 use rust_dock::core::contrast::{surroundings, AutoInk, Film};
 use rust_dock::core::control_state::{Change, ControlState, Volume, VolumeWheel};
+use rust_dock::core::dock_layout_config as modules;
 use rust_dock::core::dock_state::{
     DockItem, DockPhase, DockState, DockTarget, Popover, RunningWindow, ICON_REST,
 };
@@ -97,8 +98,9 @@ use rust_dock::ui::control_center::{
 };
 use rust_dock::ui::dock_layout::{
     compute_dock_layout, popover_bottom, rest_centers, resting_bounds, wave as icon_sizes,
-    DockFrame, DockLayoutSnapshot, IslandRoom,
+    DockFrame, DockLayoutSnapshot, DockPose, IslandRoom,
 };
+use rust_dock::ui::dock_motion::{ModuleDrag, Reflow};
 use rust_dock::ui::eyedropper::Eyedropper;
 use rust_dock::ui::genie_window::{GenieWindow, Journey};
 use rust_dock::ui::glass_menu::{self, app_menu, power_menu, GlassMenu};
@@ -359,7 +361,14 @@ struct App {
     installed: Installed,
     files: FileList,
     island: IslandContent,
+    smooth: bool,
     layout: DockLayoutSnapshot,
+    capsule: rust_dock::core::animation::HoverCapsule,
+    reflection: rust_dock::core::animation::Reflection,
+    module_drag: Option<ModuleDrag>,
+    reflow: Option<Reflow>,
+    lift: rust_dock::core::animation::Spring1D,
+    center_origin: Option<DockTarget>,
     monitor: MonitorInfo,
     frame: DockFrame,
     canvas: RectPx,
@@ -373,6 +382,7 @@ struct App {
     refresh_pending: bool,
     geometry_pending: bool,
     dirty: bool,
+    closing: bool,
     popover_dirty: bool,
     settings_dirty: bool,
     loupe_dirty: bool,
@@ -531,6 +541,13 @@ impl App {
             last_minimized: None,
             behind_popover: None,
             hand_off: None,
+            smooth: false,
+            capsule: Default::default(),
+            reflection: Default::default(),
+            module_drag: None,
+            reflow: None,
+            center_origin: None,
+            lift: rust_dock::core::animation::Spring1D::new(0., 38., 0.002),
             layout: DockLayoutSnapshot::default(),
             icon_pixels: icon_pixels(&frame, &monitor),
             monitor,
@@ -542,6 +559,7 @@ impl App {
             refresh_pending: false,
             geometry_pending: false,
             dirty: true,
+            closing: false,
             popover_dirty: false,
             settings_dirty: false,
             loupe_dirty: false,
@@ -629,7 +647,9 @@ impl App {
 
     fn popover_is_moving(&self) -> bool {
         let mut popovers = self.popovers().into_iter();
-        popovers.any(PopoverWindow::needs_animation_tick)
+        self.overview.moving()
+            || self.preview.moving()
+            || popovers.any(PopoverWindow::needs_animation_tick)
             || self.control_center.needs_animation_tick()
             || self.launcher.needs_animation_tick()
             || self.clipboard.needs_animation_tick()
@@ -642,7 +662,11 @@ impl App {
     }
 
     fn is_animating(&self) -> bool {
-        self.state.needs_animation_tick()
+        self.capsule.moving()
+            || self.reflection.moving()
+            || self.reflow.is_some()
+            || !self.lift.is_settled()
+            || self.state.needs_animation_tick()
             || self.encores > 0
             || self.wave_is_sinking()
             || self.tones.needs_animation_tick()
@@ -772,6 +796,21 @@ impl App {
         self.dirty |= self.state.needs_animation_tick() || self.encores > 0 || is_sinking;
         self.encores = self.encores.saturating_sub(1);
         self.state.tick(dt);
+        if self.capsule.moving() || self.reflection.moving() {
+            self.capsule.tick(dt);
+            self.reflection.tick(dt);
+            self.dirty = true;
+        }
+        if !self.lift.is_settled() {
+            self.lift.tick(dt);
+            self.dirty = true;
+        }
+        if let Some(r) = &mut self.reflow {
+            self.dirty = true;
+            if !r.tick(dt) {
+                self.reflow = None;
+            }
+        }
         if self.tones.needs_animation_tick() {
             self.tones.tick(dt);
             self.dirty = true;
@@ -782,6 +821,14 @@ impl App {
             self.settings_dirty = true; // Their sample of the dock.
         }
         if self.popover_is_moving() {
+            // A reveal alone updates the Composition root without repainting the foreground.
+            let redraw = self.preview.moving()
+                || self.control_center.needs_animation_tick()
+                || self.launcher.content_is_moving()
+                || self.clipboard.content_is_moving()
+                || self.popover_ink.needs_animation_tick()
+                || self.switcher.is_on()
+                || self.overview.window().is_open();
             self.preview.tick(dt);
             self.control_center.tick(dt);
             self.calendar.tick(dt);
@@ -790,10 +837,16 @@ impl App {
             self.clipboard.tick(dt);
             self.launcher.tick(dt);
             self.switcher.tick(dt);
-            self.overview.tick(dt);
+            if let Some(id) = self.overview.tick(dt) {
+                self.show_window(id);
+            }
             self.popover_ink.tick(dt);
-            self.request_icons(); // For what has scrolled into view.
-            self.render_popover();
+            if self.closing {
+                self.sync_popover();
+            } else if redraw {
+                self.request_icons(); // For what has scrolled into view.
+                self.render_popover();
+            }
         }
         if self.settings_are_moving() {
             if let Some(settings) = &mut self.settings {
@@ -840,7 +893,36 @@ impl App {
 
     fn update_layout(&mut self) {
         self.layout = compute_dock_layout(&self.state, &self.frame, self.viewport());
+        if let Some(r) = &self.reflow {
+            r.apply(&mut self.layout);
+        }
+        if let Some(d) = &self.module_drag {
+            rust_dock::ui::dock_motion::lift(&mut self.layout, d, self.lift.value());
+        }
         let dpi = self.monitor.dpi_scale();
+        let hover = self.state.hovered().filter(|t| {
+            !matches!(t, DockTarget::App(_))
+                && self.module_drag.is_none()
+                && self.state.slide() == 0.
+        });
+        let slot = hover.and_then(|target| {
+            let mut r = self.layout.target_rect(target)?;
+            let index = self
+                .layout
+                .groups
+                .iter()
+                .position(|g| g.contains(r.center_x(), r.center_y()))?;
+            if target != DockTarget::Launcher {
+                let inset = (rust_dock::ui::theme::DOCK_CORNER_RADIUS
+                    - rust_dock::ui::theme::BUTTON_RADIUS)
+                    * self.layout.scale;
+                r = r.inset(inset, inset);
+            }
+            Some((index, r))
+        });
+        self.capsule.follow(slot, self.smooth);
+        self.layout.capsule = self.capsule;
+        self.layout.reflection = self.reflection;
         self.drop_map
             .replace(self.layout.drop_map(&self.state, dpi));
     }
@@ -884,21 +966,42 @@ impl App {
             self.bend_glass();
         }
         let engaged = self.state.is_engaged();
+        let pose = self.dock_pose();
         self.window
-            .set_region(&self.layout.region_rects_px(dpi, engaged));
+            .set_region(&self.layout.presented_region_px(dpi, engaged, pose));
+        let center = (self.canvas.width() as f32 / 2., self.canvas.height() as f32);
+        let (scale, opacity) = (pose.scale, pose.opacity);
+        self.surface.set_transform(center, scale, 0.);
+        self.surface.set_opacity(opacity);
+        if let Some(wave) = &self.wave_window {
+            wave.follow_dock(center, scale, opacity);
+        }
         self.surface.set_shown(true);
         self.window.set_visible(true);
-        self.present_shadow();
+        self.present_shadow(pose);
     }
 
-    fn present_shadow(&mut self) {
+    fn dock_pose(&self) -> DockPose {
+        let (w, h) = self.viewport();
+        DockPose::new(
+            (w / 2., h),
+            if self.smooth { self.state.slide() } else { 0. },
+        )
+    }
+
+    fn present_shadow(&mut self, pose: DockPose) {
         let Some(shadow) = &mut self.shadow else {
             return;
         };
         let dpi = self.monitor.dpi_scale();
-        let scale = self.layout.scale * dpi;
+        if self.layout.groups.is_empty() {
+            shadow.hide();
+            return;
+        }
+        let scale = self.layout.scale * dpi * pose.scale;
         let on_screen = |pill: RectF| {
-            let pane = pill.to_px(dpi).offset(self.canvas.left, self.canvas.top);
+            let rect = pose.rect(pill);
+            let pane = rect.to_px(dpi).offset(self.canvas.left, self.canvas.top);
             (pane, theme::DOCK_CORNER_RADIUS * scale)
         };
         let shade = Shade {
@@ -911,7 +1014,11 @@ impl App {
             depth: Depth::PANE,
             scale,
             // It fades while the dock slides out behind the taskbar.
-            opacity: 1.0 - self.state.slide(),
+            opacity: if self.smooth {
+                pose.opacity
+            } else {
+                1.0 - self.state.slide()
+            },
             // The canvas ends at the top of a visible taskbar, which must not
             // be darkened.
             screen: RectPx {
@@ -1095,8 +1202,24 @@ impl App {
     }
 
     fn reconcile(&mut self) {
+        let old: Vec<_> = self
+            .state
+            .items()
+            .iter()
+            .map(|item| (item.key().to_owned(), item.name().to_owned()))
+            .collect();
         self.state
             .reconcile(self.store.pinned(), &self.windows, self.foreground);
+        if self.smooth
+            && self.state.slide() == 0.
+            && !self.layout.groups.is_empty()
+            && !old
+                .iter()
+                .map(|a| a.0.as_str())
+                .eq(self.state.items().iter().map(|i| i.key()))
+        {
+            self.reflow = Some(Reflow::reconcile(&self.layout, &old, self.state.items()));
+        }
         if let Some(mixer) = &mut self.mixer {
             mixer.update(self.state.items());
         }
@@ -1259,6 +1382,13 @@ impl App {
         self.sync_backdrop();
         let room = self.island_room();
         let frame = DockFrame::of(&self.config, self.frame.above_taskbar, room);
+        if self.smooth
+            && frame != self.frame
+            && self.state.slide() == 0.
+            && !self.layout.groups.is_empty()
+        {
+            self.reflow = Some(Reflow::new(&self.layout));
+        }
         if self.config.hide_windows_taskbar != self.taskbar_guard.is_some() {
             self.set_taskbar_hidden(self.config.hide_windows_taskbar);
         } else if !frame.differs_only_in_the_clock(&self.frame) {
@@ -1667,7 +1797,12 @@ impl App {
     /// Shows the current minute, and wakes up again when it is over. That is the
     /// only timer of an idle dock.
     fn sync_clock(&mut self) {
-        if !self.config.show_clock {
+        if !self.config.show_clock
+            || !self
+                .config
+                .dock_layout
+                .contains(&modules::DockModuleToken::Clock)
+        {
             self.window.stop_timer(TimerId::Clock);
             return;
         }
@@ -1904,6 +2039,19 @@ impl App {
                     self.window.capture_pointer();
                 }
                 if let Some(target) = target {
+                    if rust_dock::platform::window::alt_pressed() {
+                        if let Some(drag) = ModuleDrag::start(&self.config, &self.layout, target, x)
+                        {
+                            self.close_popover();
+                            self.window.capture_pointer();
+                            self.state.set_hovered(None);
+                            self.module_drag = Some(drag);
+                            self.lift.snap_to(if self.smooth { 0. } else { 1. });
+                            self.lift.set_target(1.);
+                            self.dirty = true;
+                            return;
+                        }
+                    }
                     self.state.press(target, x);
                 }
                 if let Some(DockTarget::App(index)) = target {
@@ -1947,6 +2095,10 @@ impl App {
             }
             AppEvent::PointerUp(Surface::Dock, x, y) => {
                 let (x, y) = self.to_dips(x, y);
+                if self.module_drag.is_some() {
+                    self.end_module_drag(Some(x));
+                    return;
+                }
                 if let Some(action) = self.state.release(self.layout.hit_test(x, y)) {
                     self.perform(action);
                 }
@@ -2033,6 +2185,7 @@ impl App {
             // The dock may have it back already.
             AppEvent::CaptureLost if self.window.has_pointer() => {}
             AppEvent::CaptureLost => {
+                self.end_module_drag(None);
                 self.control_center.cancel();
                 self.calendar.cancel();
                 self.menu.cancel();
@@ -2417,7 +2570,8 @@ impl App {
     fn to_dips(&self, x: i32, y: i32) -> (f32, f32) {
         let dpi = self.monitor.dpi_scale();
         // Pixel centers, so that the last row still counts as inside.
-        ((x as f32 + 0.5) / dpi, (y as f32 + 0.5) / dpi)
+        self.dock_pose()
+            .unproject(((x as f32 + 0.5) / dpi, (y as f32 + 0.5) / dpi))
     }
 
     /// The cursor in dock canvas pixels.
@@ -2442,8 +2596,41 @@ impl App {
 
     // ----- pointer --------------------------------------------------------
 
+    fn end_module_drag(&mut self, x: Option<f32>) {
+        let Some(mut drag) = self.module_drag.take() else {
+            return;
+        };
+        self.lift.snap_to(0.);
+        self.reflow = self.smooth.then(|| Reflow::new(&self.layout));
+        let mut config = self.config.clone();
+        if let Some(x) = x {
+            let order = drag.position(x);
+            if order != modules::order(&config) {
+                modules::set_order(&mut config, order);
+            }
+        }
+        self.frame = DockFrame::of(&config, self.frame.above_taskbar, self.island_room());
+        if config != self.config {
+            self.change_config(config);
+        }
+        self.dirty = true;
+        self.retarget_icons();
+        self.light_changed();
+    }
+
     fn dock_pointer_moved(&mut self, x: i32, y: i32) {
         let (x, y) = self.to_dips(x, y);
+        if let Some(drag) = &mut self.module_drag {
+            let mut c = self.config.clone();
+            modules::set_order(&mut c, drag.position(x));
+            let f = DockFrame::of(&c, self.frame.above_taskbar, self.island_room());
+            if f != self.frame {
+                self.reflow = self.smooth.then(|| Reflow::new(&self.layout));
+                self.frame = f;
+            }
+            self.dirty = true;
+            return;
+        }
         if self.state.is_pressed() {
             let was_dragging = self.state.dragging().is_some();
             if self.state.drag_to(x, &self.rest_centers()) {
@@ -2474,6 +2661,8 @@ impl App {
             // Another tab of a browser is another page, but Windows tells nobody.
             self.light_changed();
         }
+        self.reflection.follow(Some((x, y)), self.smooth);
+        self.dirty = true;
         self.pointer_x = Some(x);
         self.hover(self.layout.hit_test(x, y));
         self.retarget_icons();
@@ -2521,6 +2710,8 @@ impl App {
     }
 
     fn dock_pointer_left(&mut self) {
+        self.reflection.follow(None, self.smooth);
+        self.dirty = true;
         self.window.stop_timer(TimerId::PreviewIntent);
         self.window.start_timer(TimerId::Leave, LEAVE_GRACE_MS);
         self.pointer_x = None;
@@ -2529,6 +2720,9 @@ impl App {
     }
 
     fn leave_grace_elapsed(&mut self) {
+        if self.module_drag.is_some() {
+            return;
+        }
         if self.cursor_is_on_us() {
             // The dock arrived under a pointer that did not move since.
             let (x, y) = self.cursor_on_canvas();
@@ -2568,6 +2762,27 @@ impl App {
         if popover == Popover::Overview && self.state.can_summon() {
             self.refresh_windows(false);
             let windows = self.open_windows();
+            if self.smooth {
+                let origins = windows
+                    .iter()
+                    .map(|w| {
+                        let rect = if w.minimized {
+                            self.state
+                                .owner_of(w.id)
+                                .and_then(|i| self.icon_on_screen(i))
+                        } else {
+                            win_tracker::visible_frame(w.id)
+                        };
+                        let r = rust_dock::core::overview_state::origin(
+                            rect,
+                            self.monitor.bounds,
+                            self.monitor.dpi_scale(),
+                        );
+                        (w.id, r)
+                    })
+                    .collect();
+                self.overview.set_origins(origins);
+            }
             self.overview
                 .begin(OverviewState::new(windows, self.foreground));
         }
@@ -2580,7 +2795,21 @@ impl App {
     }
 
     fn close_popover(&mut self) {
+        let was = self.state.popover().cloned();
         if self.state.close_popover() {
+            if self.smooth && self.state.can_summon() && self.display_is_on && !self.locked {
+                self.closing = true;
+                match was {
+                    Some(Popover::Preview(_)) => self.preview.dismiss(),
+                    Some(Popover::ControlCenter) => self.control_center.dismiss(),
+                    Some(Popover::Calendar) => self.calendar.dismiss(),
+                    Some(Popover::PowerMenu | Popover::AppMenu(_)) => self.menu.dismiss(),
+                    Some(Popover::Launcher) if self.item_menu.is_none() => self.launcher.dismiss(),
+                    Some(Popover::Clipboard) => self.clipboard.dismiss(),
+                    Some(Popover::Project) => self.project.dismiss(),
+                    _ => self.closing = false,
+                }
+            }
             self.sync_popover();
             self.retarget_icons();
         }
@@ -2589,6 +2818,15 @@ impl App {
     /// Opens, updates or closes the windows above the dock to match the state.
     fn sync_popover(&mut self) {
         let popover = self.state.popover().cloned();
+        if self.closing
+            && popover.is_none()
+            && self.smooth
+            && self.state.can_summon()
+            && self.popovers().iter().any(|w| w.needs_animation_tick())
+        {
+            return;
+        }
+        self.closing = false;
         if !matches!(popover, Some(Popover::Preview(_)))
             && self.preview.window().has_gpu_resources()
         {
@@ -2707,6 +2945,15 @@ impl App {
     fn popover_place(&self, popover: &Popover, anchor_x: f32) -> Placement {
         let dpi = self.monitor.dpi_scale();
         let canvas_top = self.canvas.top - self.monitor.bounds.top;
+        let target = match popover {
+            Popover::Calendar => Some(DockTarget::Clock),
+            Popover::Launcher | Popover::PowerMenu => Some(DockTarget::Launcher),
+            Popover::ControlCenter => Some(self.center_origin.unwrap_or(DockTarget::Controls)),
+            _ => None,
+        };
+        let anchor_x = target
+            .and_then(|t| self.layout.target_rect(t))
+            .map_or(anchor_x, |r| r.center_x());
         let bottom = popover_bottom(&self.state, &self.frame, self.viewport(), popover);
         Placement {
             top_clearance_dip: self.config.top_clearance_dip,
@@ -2865,10 +3112,17 @@ impl App {
 
     fn overview_used(&mut self, reaction: overview_window::Reaction) {
         use overview_window::Reaction;
+        if self.overview.returning() && reaction != Reaction::Leave {
+            return;
+        }
         match reaction {
             Reaction::Nothing => {}
             Reaction::Changed => self.render_popover(),
-            Reaction::Open(id) => self.show_window(id),
+            Reaction::Open(id) => {
+                if !self.smooth || !self.overview.select(id) {
+                    self.show_window(id);
+                }
+            }
             // The window event that follows takes its card away.
             Reaction::Close(id) => win_tracker::close_window(id),
             Reaction::Desktops => {
@@ -2890,9 +3144,17 @@ impl App {
 
     /// Windows animates windows that are minimized whenever the dock does not.
     fn sync_animation(&mut self) {
+        self.smooth = self.config.smooth_animations
+            && !self.power.is_saving()
+            && anim_guard::has_animations();
+        self.renderer.smooth = self.smooth;
+        self.state.set_smooth(self.smooth);
+        if !self.smooth {
+            self.reflow = None;
+            self.lift.snap_to(self.lift.target());
+        }
         let is_wanted = self.config.minimize_animation;
-        let can_play =
-            self.state.can_summon() && !self.power.is_saving() && anim_guard::has_animations();
+        let can_play = self.state.can_summon() && self.smooth;
         self.animation_guard.sync(is_wanted, can_play);
         self.hooks.watch_presses(self.animation_guard.is_held());
         if !(is_wanted && can_play) {
@@ -3149,6 +3411,9 @@ impl App {
             &self.keep_awake,
             &self.found,
         );
+        if let Some(zone) = self.center_origin.and_then(|t| self.layout.target_rect(t)) {
+            self.control_center.reanchor(zone.center_x());
+        }
         tracing::debug!(?view, "the Control Center turns");
         let turned = self.control_center.turn_to(view, &self.renderer, &content);
         self.sync_vitals();
@@ -3174,6 +3439,7 @@ impl App {
     }
 
     fn hide_control_center(&mut self) {
+        self.center_origin = None;
         self.close_pages();
         self.control_center.hide(&mut self.renderer);
         self.sync_vitals();
@@ -3370,6 +3636,7 @@ impl App {
 
     /// Opens the page about the battery, or closes it if it is open.
     fn toggle_battery(&mut self) {
+        self.center_origin = Some(DockTarget::Battery);
         if !self.config.enable_control_center {
             self.close_popover();
             return win_tracker::open(POWER_SETTINGS);
@@ -4271,6 +4538,12 @@ impl App {
     // ----- actions --------------------------------------------------------
 
     fn perform(&mut self, action: UiAction) {
+        // A fading host is still visible but no longer owns a page. A quick
+        // second click must start the requested page with a fresh anchor.
+        if self.closing && matches!(action, UiAction::ToggleBattery | UiAction::ToggleNetwork) {
+            self.closing = false;
+            self.sync_popover();
+        }
         match action {
             UiAction::Launch(app) => win_tracker::launch_app(&app),
             UiAction::ToggleWindow(id) => {
@@ -4287,8 +4560,14 @@ impl App {
                 }
             }
             UiAction::OpenTray => self.open_tray(),
-            UiAction::Toggle(popover) => self.toggle(popover),
+            UiAction::Toggle(popover) => {
+                if popover == Popover::ControlCenter {
+                    self.center_origin = None;
+                }
+                self.toggle(popover)
+            }
             UiAction::ToggleNetwork => {
+                self.center_origin = Some(DockTarget::NetSpeed);
                 if !self.config.enable_control_center {
                     win_tracker::open("ms-settings:network-wifi");
                 } else if self.control_center.window().is_open()

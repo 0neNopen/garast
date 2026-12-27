@@ -274,7 +274,7 @@ Not tried on the real thing: a locked PC and the question about an administrator
   - Bound `IconWorker` drop wait (`~150 ms`) so exiting or restarting `rust-dock` completes cleanly in `< 200 ms` without hanging on slow shell icon COM calls.
   - Encrypt `clipboard_pins.json` at rest via Win32 `CryptProtectData` / `CryptUnprotectData` (`0` extra crates, current-user scope) with seamless automatic read-migration of plain Phase 3D `clipboard_pins.json` files.
 
-## Phase 5 · Tasks 31–34 · Feature branch review
+## Phase 5 · Tasks 31–34 · Shipped in `a4aa447`
 
 1. **Task 31** adds a pure audio identity resolver, window snapshots, WASAPI name resolution and SMTC disambiguation. Exercise packaged apps, browser hosts, runtime titles and stale parent chains.
 2. **Task 32** adds IP Helper throughput, a gated worker, a fixed 30-sample history, the clickable status zone, the Wi-Fi header and Network settings. Exercise both island styles, reset counters, stale intervals, units and persistence.
@@ -282,3 +282,15 @@ Not tried on the real thing: a locked PC and the question about an administrator
 4. **Task 34** projects event-driven luminance cells onto the launcher, app marks and status controls. Check opposite inks over a split screen and verify manual modes.
 
 Use the offline Cargo gates and an isolated release directory. Record idle and connected resource measurements separately. Keep the installed dock and its watchdog running.
+
+## Phase 6 · Tasks 35–39 · Feature branch review
+
+| Task | Implementation | Regression checks |
+| --- | --- | --- |
+| 35 | `dock_layout_config`, `dock_layout`, `dock_motion` and the Dock page | Round-trip, deduplication, legacy style, empty groups, stale badge measurements, drag thresholds, fixed geometry, hit tests and three-pane wave |
+| 36 | `animation`, `painter`, `compositor`, Settings, Control Center and Clipboard | Enter at target, resize between siblings, leave, settle and reduced motion |
+| 37 | `dock_state`, `dock_motion`, layout and presentation | Entry and departure, single launch arc, press, focus, reflow and stationary magnification bounds |
+| 38 | `popover` and `preview_popover` | Fixed bottom pivot, reveal endpoints, interrupted glide and resource teardown |
+| 39 | `overview_state`, `overview_window` and `window_cards` | Monitor clipping, origin fallback, retarget without jumping, return and reduced motion |
+
+For review, record Desktop Duplication sequences across an app boundary and during Overview entry. Check that the same host stays visible, the old picture disappears and the event loop sleeps after close. Keep the isolated release and live evidence under `target/phase6-release` and `target/live-verify/phase6`.

@@ -8,7 +8,7 @@ This guide applies to contributors working on the standalone Windows 11 dock.
 
 You are building **`rust-dock`**, a pure-native **Windows 11 Clear Liquid Glass Dockbar & Unified Center-Axis Shell Replacement** in **Rust** (`windows-rs` + Win32 + `Windows.UI.Composition` `CreateBackdropBrush` + Direct2D/DirectWrite + `taffy`).
 
-**Phase 1 (`f82382f`), Phase 2A (`b51c555`), Phase 2B (`46d4b7b`), Phase 3A (`3fd333f`), Phase 3A+ (`3ae1a66`), Phase 3B (`ce651d4`), Phase 3C (`6cc9c63`), Phase 3D (`22ea045`), Phase 4 (`c1946d6`), and Phase 5 (Tasks 31–34, `1038/1038` tests, `1.94 MiB` binary) are complete and shipped on `main`**: True Audio Mixer App Identity (PWAs, embedded helpers, runtimes, lazy SMTC), Live Native Internet Speed Monitor (`GetIfTable2`, anti-crowding Stacked/Compact dock badge, Wi-Fi sparkline & dedicated Network settings), Standalone Cleanup (`top_clearance_dip` + `excluded_apps`), and Per-Zone Dock Adaptive Ink — **zero WebView2, 100% offline**. Next planned work starts at **Task 35** (Phase 6).
+**Phase 1 (`f82382f`), Phase 2A (`b51c555`), Phase 2B (`46d4b7b`), Phase 3A (`3fd333f`), Phase 3A+ (`3ae1a66`), Phase 3B (`ce651d4`), Phase 3C (`6cc9c63`), Phase 3D (`22ea045`), Phase 4 (`c1946d6`), Phase 5 (`a4aa447`), and Phase 6 (Tasks 35–39, `1056/1056` tests, `1.98 MiB` binary) are complete and shipped on `main`**: Free Modular Multi-Pill Dock Layout (`dock_layout`, `Alt+Drag`, Settings visual layout builder), Liquid-Slide Hover Capsule & Pointer-Tracking Specular Glass Sheen, Dynamic Dock Reflow, Tactile Launch Bounce, Morphing Active-App Pill Indicator, Silky Auto-Hide Curve, Origin-Anchored GPU Popover Bloom, Shared-Element Preview Glide, and Spatial Fly-to-Grid Window Overview — **zero WebView2, 100% offline**. Next planned work starts at **Task 40** (Phase 7).
 
 Read these project specs **before writing any code**:
 1. `PRD.md` — Product scope, screen clearance and exclusions, Phase 2 requirements, acceptance criteria.
@@ -21,7 +21,7 @@ Read these project specs **before writing any code**:
 ## 2. Target Machine & Environment
 
 - **OS:** Windows 11 Home Single Language (26H2 x86_64), 1920×1200 (16:10), `PerMonitorV2` DPI.
-- **Target** Windows 11 x64 with integrated graphics and **8 GB RAM**.
+- **Target:** Windows 11 x64 with integrated graphics and **8 GB RAM**.
 - **Toolchain:** Rust stable (`x86_64-pc-windows-msvc`), MSVC Build Tools 2022, and Windows 11 SDK (`10.0.26100.0`) are already installed.
   - On PowerShell sessions where Cargo is not yet on `PATH`, prepend:
     ```powershell
@@ -74,24 +74,22 @@ Read these project specs **before writing any code**:
 - **STRICT GIT & HANDOFF POLICY (External Agents):**
   - **DO NOT run `git commit`, `git push`, `git merge`, `git rebase`, or any `gh` CLI commands.**
   - **DO NOT modify branch `main` or remote settings.**
-  - If currently on `main`, create and switch to a local feature branch first (e.g., `git checkout -b feat/phase2-unified-glass`), then leave all completed and verified changes **uncommitted in the working tree** on that feature branch.
+  - If currently on `main`, create and switch to a local feature branch first (e.g., `git checkout -b feat/phase6-modular-layout-and-motion`), then leave all completed and verified changes **uncommitted in the working tree** on that feature branch.
   - The lead reviewer agent will independently audit the diff, verify tests/screenshots, create commits, and push to GitHub.
 - Follow TDD: write failing unit tests for pure logic before implementing.
 - Before handing off, ALL four checks MUST pass with exit code `0`:
   ```powershell
   cargo fmt --check
-  cargo test
-  cargo clippy --all-targets -- -D warnings
-  cargo build --release
+  cargo clippy --offline --all-targets -- -D warnings
+  cargo test --offline
+  cargo build --release --offline --target-dir target/phase6-release
   ```
 - Include in your handoff summary: branch name, `git status --short` file list, completed task numbers, verbatim `cargo test`/`clippy`/`build --release` results (with binary size), live runtime measurements (`WorkingSet64`, `Working Set - Private`, 5s idle CPU delta, screenshot paths), and any edge cases or open questions for the lead reviewer.
 
 ---
 
-## 5. Recommended Prompt When Handing a Future Wave to Another AI Agent
+## 5. Phase 6 review
 
-> "Read `AGENTS.md`, `PRD.md`, `ARCHITECTURE.md`, `DESIGN_SYSTEM.md`, and `IMPLEMENTATION_PLAN.md` in `D:\rust-dock`. Create a local feature branch from `main` and implement the requested tasks sequentially using TDD, respecting every Win32 safety rule, zero-idle-overhead lifecycle, configured screen clearance, and Anti-AI-Slop Clear Liquid Glass constraint. Run `cargo fmt --check`, `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo build --release` (plus live verification & screenshots). Do NOT run `git commit` or `git push` — leave your verified changes uncommitted on the feature branch and return a concise handoff summary for the lead reviewer."
+Keep the installed dock and its watchdog undisturbed. Use an isolated profile for live verification and keep evidence in `target/live-verify/phase6/`. Check taskbar visibility and `iMinAnimate` before and after the run. Use test windows for live thumbnails. Compare settled CPU time over five seconds separately from active network sampling. Report total GPU counters separately from the number of live popover surfaces.
 
-## Phase 5 review
-
-Tasks 31–34 cover Sound identity, network speed, standalone placement and local contrast. Test with the installed dock undisturbed. Run Cargo offline and use `--target-dir target/phase5-release` for the release build. Keep live evidence in `target/live-verify/phase5/`. Verify disabled, hidden and disconnected sampling, both island styles, and the taskbar and animation state after testing.
+Preserve the Phase 5 identity, placement, sampling and adaptive ink checks. Exercise arbitrary pill order and hidden modules, Alt-drag and ordinary pin dragging, hover and launch settlement, preview switching, and Overview filtering and return. Capture transitions with Desktop Duplication. Test with smooth motion disabled as well. The application must release all transient surfaces and stop requesting animation frames at rest.

@@ -274,6 +274,11 @@ impl ProjectPopover {
         })
     }
 
+    pub fn dismiss(&mut self) {
+        self.window.give_back_focus();
+        self.window.fade_out();
+    }
+
     pub fn window(&self) -> &PopoverWindow {
         &self.window
     }

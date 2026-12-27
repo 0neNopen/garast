@@ -8,6 +8,7 @@ use std::rc::Rc;
 use windows::core::Result;
 use windows::Win32::Foundation::HWND;
 
+use crate::core::animation::Spring1D;
 use crate::core::dock_state::ItemWindow;
 use crate::core::events::{Surface, WindowId};
 use crate::core::geometry::{aspect_fit, RectF};
@@ -158,8 +159,62 @@ fn arrange(count: usize, place: &Placement) -> (PopoverLayout, RectF) {
     (layout, rect)
 }
 
+struct Glide {
+    from: RectF,
+    to: RectF,
+    progress: Spring1D,
+}
+impl Glide {
+    fn new(from: RectF, to: RectF) -> Self {
+        let mut progress = Spring1D::new(0., 39., 0.002);
+        progress.set_target(1.);
+        Self { from, to, progress }
+    }
+    fn tick(&mut self, dt: f32) {
+        self.progress.tick(dt);
+    }
+    fn rect(&self) -> RectF {
+        let a = self.from;
+        let b = self.to;
+        let mix = |x: f32, y: f32| x + (y - x) * self.progress.value();
+        RectF::new(mix(a.x, b.x), mix(a.y, b.y), mix(a.w, b.w), mix(a.h, b.h))
+    }
+}
+
+impl PopoverLayout {
+    fn fit(&self, current: RectF) -> Self {
+        let mut layout = self.clone();
+        let (sx, sy) = (
+            current.w / self.width.max(1.),
+            current.h / self.height.max(1.),
+        );
+        for card in &mut layout.cards {
+            for r in [
+                &mut card.card,
+                &mut card.preview,
+                &mut card.close,
+                &mut card.title,
+            ] {
+                r.x *= sx;
+                r.w *= sx;
+                r.y *= sy;
+                r.h *= sy;
+            }
+        }
+        layout.width = current.w;
+        layout.height = current.h;
+        layout
+    }
+}
+
 /// The preview window.
 pub struct PreviewPopover {
+    glide: Option<Glide>,
+    place: Option<Placement>,
+    rect: RectF,
+    previous: Vec<Entry>,
+    old_layout: PopoverLayout,
+    goal: PopoverLayout,
     entries: Vec<Entry>,
     layout: PopoverLayout,
     app_key: String,
@@ -171,6 +226,12 @@ pub struct PreviewPopover {
 impl PreviewPopover {
     pub fn new(queue: Rc<EventQueue>) -> Result<Self> {
         Ok(Self {
+            glide: None,
+            place: None,
+            rect: RectF::default(),
+            previous: Vec::new(),
+            old_layout: Default::default(),
+            goal: Default::default(),
             entries: Vec::new(),
             layout: PopoverLayout::default(),
             app_key: String::new(),
@@ -178,6 +239,14 @@ impl PreviewPopover {
             hover: None,
             window: PopoverWindow::new(Surface::Popover, queue)?,
         })
+    }
+
+    pub fn dismiss(&mut self) {
+        // Freeze the last painted geometry while the composition root recedes.
+        self.glide = None;
+        self.previous.clear();
+        self.window.give_back_focus();
+        self.window.fade_out();
     }
 
     pub fn window(&self) -> &PopoverWindow {
@@ -193,12 +262,16 @@ impl PreviewPopover {
         app_name: &str,
         windows: &[ItemWindow],
     ) -> Result<()> {
-        if self.app_key != app_key {
+        let switching = self.app_key != app_key;
+        let (layout, rect) = arrange(windows.len(), place);
+        let moving = renderer.smooth
+            && self.window.is_open()
+            && (switching || self.glide.is_some() || self.rect != rect);
+        if switching {
             self.hover = None;
         }
         self.app_key = app_key.to_owned();
         self.app_name = app_name.to_owned();
-        let (layout, rect) = arrange(windows.len(), place);
         let mut old = std::mem::take(&mut self.entries);
         self.entries = windows
             .iter()
@@ -209,13 +282,39 @@ impl PreviewPopover {
                 Entry::new(window, known, self.window.hwnd())
             })
             .collect();
-        self.layout = layout;
-        self.window.open(renderer, place, &rect)
+        self.place = Some(*place);
+        self.goal = layout;
+        if moving {
+            if switching || self.glide.as_ref().is_none_or(|g| g.to != rect) {
+                self.previous = old;
+                self.old_layout = self.layout.clone();
+                self.hover = None;
+                self.glide = Some(Glide::new(self.rect, rect));
+                let envelope = RectF {
+                    w: self.rect.w.max(rect.w),
+                    h: self.rect.h.max(rect.h),
+                    ..self.rect
+                };
+                self.window.open(renderer, place, &envelope)?;
+                self.window.move_preview(self.rect);
+            }
+            self.layout = self.goal.fit(self.rect);
+            Ok(())
+        } else {
+            self.glide = None;
+            self.previous.clear();
+            self.rect = rect;
+            self.layout = self.goal.clone();
+            self.window.open(renderer, place, &rect)
+        }
     }
 
     pub fn hide(&mut self) {
         self.window.hide();
         self.entries.clear();
+        self.previous.clear();
+        self.glide = None;
+        self.place = None;
         self.hover = None;
         self.app_key.clear();
     }
@@ -234,11 +333,59 @@ impl PreviewPopover {
         self.entries.get(index).map(|entry| entry.window.id)
     }
 
+    pub fn moving(&self) -> bool {
+        self.glide.is_some()
+    }
+
     pub fn tick(&mut self, dt: f32) {
         self.window.tick(dt);
+        if let Some(glide) = &mut self.glide {
+            glide.tick(dt);
+            self.rect = glide.rect();
+            self.window.move_preview(self.rect);
+            self.layout = self.goal.fit(self.rect);
+        } else if self.window.is_open() {
+            // A pure reveal does not redraw the Direct2D foreground.
+            self.pictures();
+        }
+    }
+
+    fn pictures(&self) {
+        let dpi = self.window.dpi_scale();
+        let opacity = self.window.picture_opacity();
+        let show = |entries: &[Entry], layout: &PopoverLayout, share: f32| {
+            for (entry, card) in entries.iter().zip(&layout.cards) {
+                if let Some((thumbnail, w, h)) = entry.live_image() {
+                    let r = card.preview;
+                    let area = RectF::new(r.x * dpi, r.y * dpi, r.w * dpi, r.h * dpi);
+                    let fit = aspect_fit(w, h, &area).to_px(1.);
+                    thumbnail.show(&self.window.picture_rect(fit), opacity * share);
+                } else if let Some(empty) = &entry.thumbnail {
+                    empty.hide();
+                }
+            }
+        };
+        let t = self.glide.as_ref().map_or(1., |g| g.progress.value());
+        if !self.previous.is_empty() {
+            show(&self.previous, &self.old_layout.fit(self.rect), 1. - t);
+        }
+        show(&self.entries, &self.layout, t);
     }
 
     pub fn render(&mut self, renderer: &mut Renderer) -> Result<()> {
+        if self
+            .glide
+            .as_ref()
+            .is_some_and(|g| g.progress.is_settled() || !renderer.smooth)
+        {
+            self.glide = None;
+            self.previous.clear();
+            if let Some(place) = &self.place {
+                self.rect = place.rect(self.goal.width, self.goal.height);
+                self.layout = self.goal.clone();
+                self.window.open(renderer, place, &self.rect)?;
+            }
+        }
         let (s, dpi) = (self.window.scale(), self.window.dpi_scale());
         let bounds = self.window.bounds();
         let glass = Glass {
@@ -256,23 +403,6 @@ impl PreviewPopover {
         let (entries, layout, hover) = (&self.entries, &self.layout, self.hover);
         // Asked once per frame, so that image and placeholder never disagree.
         let images: Vec<_> = entries.iter().map(Entry::live_image).collect();
-        let image_opacity = self.window.picture_opacity();
-        for ((entry, image), card) in entries.iter().zip(&images).zip(&layout.cards) {
-            match image {
-                Some((thumbnail, w, h)) => {
-                    // The source size is in pixels, and so is the fitted area.
-                    let area = card.preview;
-                    let area = RectF::new(area.x * dpi, area.y * dpi, area.w * dpi, area.h * dpi);
-                    let fit = aspect_fit(*w, *h, &area).to_px(1.0);
-                    thumbnail.show(&fit, image_opacity);
-                }
-                None => {
-                    if let Some(empty) = &entry.thumbnail {
-                        empty.hide();
-                    }
-                }
-            }
-        }
         self.window.render(renderer, &[glass], |canvas| {
             let ink = canvas.ink();
             canvas.glass(&glass);
@@ -304,7 +434,10 @@ impl PreviewPopover {
                     canvas.icon(key, name, &icon, 0.9);
                 }
             }
-        })
+        })?;
+        // DWM publishes thumbnail updates immediately. Submit the glass first.
+        self.pictures();
+        Ok(())
     }
 }
 
@@ -397,6 +530,43 @@ mod tests {
     }
 
     #[test]
+    fn reversing_a_glide_keeps_one_host_until_dismissal() {
+        let _live = live_test_lock();
+        let _ole = OleGuard::new().unwrap();
+        let mut renderer = Renderer::new().unwrap();
+        renderer.smooth = true;
+        let mut popover = PreviewPopover::new(Rc::default()).unwrap();
+        let place = place(96, 1000, 1.0);
+        let item = |id| ItemWindow {
+            id,
+            title: "Test".into(),
+            minimized: true,
+            process: Process::default(),
+        };
+        let hwnd = popover.window().hwnd();
+        for (key, windows) in [
+            ("first", vec![item(1)]),
+            ("second", vec![item(2), item(3)]),
+            ("first", vec![item(1)]),
+        ] {
+            popover.show(&renderer, &place, key, key, &windows).unwrap();
+            popover.render(&mut renderer).unwrap();
+            popover.tick(0.04);
+            assert_eq!(popover.window().hwnd(), hwnd);
+            assert!(popover.window().is_open());
+        }
+        assert!(popover.moving());
+        popover.dismiss();
+        assert!(!popover.moving() && popover.previous.is_empty());
+        for _ in 0..45 {
+            popover.tick(0.016);
+        }
+        assert!(popover.window().has_faded_out());
+        popover.hide();
+        assert!(!popover.window().has_gpu_resources());
+    }
+
+    #[test]
     fn the_close_button_wins_over_its_card() {
         let layout = layout_cards(2, 1900.0, 800.0, 1.0);
         let second = layout.cards[1];
@@ -410,5 +580,20 @@ mod tests {
             Some(PopoverHit::Card(1))
         );
         assert_eq!(layout.hit_test(1.0, 1.0), None);
+    }
+
+    #[test]
+    fn preview_moves_and_resizes_without_wandering_past_the_goal() {
+        let a = RectF::new(30., 180., 210., 150.);
+        let b = RectF::new(300., 180., 540., 150.);
+        let mut glide = Glide::new(a, b);
+        glide.tick(0.02);
+        let r = glide.rect();
+        assert!(r.x > a.x && r.x < b.x && r.w > a.w && r.w < b.w);
+        assert_eq!(r.bottom(), b.bottom());
+        for _ in 0..24 {
+            glide.tick(0.016);
+        }
+        assert_eq!(glide.rect(), b);
     }
 }

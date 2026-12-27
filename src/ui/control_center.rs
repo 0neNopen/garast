@@ -1090,6 +1090,8 @@ impl Panel {
 // ----- window -------------------------------------------------------------
 
 pub struct ControlCenter {
+    light: crate::core::animation::Reflection,
+    smooth: bool,
     panel: Panel,
     view: ControlView,
     motion: Motion,
@@ -1124,6 +1126,8 @@ fn rows<'a>(view: ControlView, content: &Content<'a>, prompt: &'a Prompt, knob: 
 impl ControlCenter {
     pub fn new(queue: Rc<EventQueue>) -> Result<Self> {
         Ok(Self {
+            light: Default::default(),
+            smooth: true,
             panel: Panel::default(),
             view: ControlView::Main,
             motion: Motion::default(),
@@ -1132,6 +1136,11 @@ impl ControlCenter {
             artwork: None,
             window: PopoverWindow::new(Surface::ControlCenter, queue)?,
         })
+    }
+
+    pub fn dismiss(&mut self) {
+        self.window.give_back_focus();
+        self.window.fade_out();
     }
 
     pub fn window(&self) -> &PopoverWindow {
@@ -1181,6 +1190,13 @@ impl ControlCenter {
         }
     }
 
+    /// A page selected from another dock module follows that module.
+    pub fn reanchor(&mut self, x: f32) {
+        if let Some(place) = &mut self.place {
+            place.anchor_x = x;
+        }
+    }
+
     /// Turns to another page, in the same place. The caller renders it next.
     pub fn turn_to(
         &mut self,
@@ -1208,6 +1224,7 @@ impl ControlCenter {
     pub fn hide(&mut self, renderer: &mut Renderer) {
         self.prompt = Prompt::default();
         self.window.hide();
+        self.light = Default::default();
         self.panel = Panel::default();
         self.view = ControlView::Main;
         self.motion = Motion::default();
@@ -1240,7 +1257,17 @@ impl ControlCenter {
     /// Returns whether something looks different, and what to do.
     pub fn moved(&mut self, x: i32, y: i32) -> (bool, Option<Command>) {
         let (x, y) = self.window.to_dips(x, y);
-        self.panel.moved(x, y)
+        let (changed, action) = self.panel.moved(x, y);
+        let point = self
+            .panel
+            .layout
+            .cards
+            .iter()
+            .any(|(_, r)| r.contains(x, y))
+            .then_some((x, y));
+        let old = self.light;
+        self.light.follow(point, self.smooth);
+        (changed || old != self.light, action)
     }
 
     pub fn release(&mut self, x: i32, y: i32) -> Option<Command> {
@@ -1256,7 +1283,8 @@ impl ControlCenter {
 
     /// Returns whether something looks different.
     pub fn left(&mut self) -> bool {
-        self.panel.left()
+        self.light.follow(None, self.smooth);
+        self.panel.left() || self.light.alpha() > 0. || !self.smooth
     }
 
     /// The pointer was taken away in the middle of a press.
@@ -1334,11 +1362,12 @@ impl ControlCenter {
     pub fn needs_animation_tick(&self) -> bool {
         let list = self.panel.layout.list.as_ref();
         let is_moving = self.motion.is_moving() || list.is_some_and(List::is_moving);
-        self.window.is_open() && (is_moving || self.prompt.is_moving())
+        self.window.is_open() && (self.light.moving() || is_moving || self.prompt.is_moving())
     }
 
     pub fn tick(&mut self, dt: f32) {
         self.window.tick(dt);
+        self.light.tick(dt);
         self.motion.tick(dt);
         self.prompt.tick(dt);
         if let Some(list) = &mut self.panel.layout.list {
@@ -1351,6 +1380,7 @@ impl ControlCenter {
         let Some(place) = self.place else {
             return Ok(());
         };
+        self.smooth = renderer.smooth;
         let is_main = self.view == ControlView::Main;
         if is_main && self.panel.layout.modules != Modules::of(content) {
             self.show(renderer, &place, content)?;
@@ -1385,6 +1415,9 @@ impl ControlCenter {
         let glass: Vec<Glass> = panel.layout.cards.iter().map(pane).collect();
         self.window.render(renderer, &glass, |canvas| {
             panel.draw_glass(&mut Painter::new(canvas), &glass);
+            for pane in &glass {
+                canvas.reflection(pane, &self.light);
+            }
             /// How far the content of a new page comes from.
             const WAY: f32 = 26.0;
             let away = motion.turn.value();
@@ -2135,6 +2168,12 @@ mod tests {
         control_center.render(&mut renderer, &content).unwrap();
         assert_eq!(control_center.window().bounds(), bounds);
         assert_eq!(control_center.panel.layout.modules, EVERYTHING);
+        // A different dock module can be several pills away.
+        control_center.reanchor(place.anchor_x - 300.);
+        control_center
+            .turn_to(ControlView::Battery, &renderer, &content)
+            .unwrap();
+        assert_eq!(control_center.window().bounds(), bounds.offset(-300, 0));
         control_center.hide(&mut renderer);
         control_center.show(&renderer, &place, &content).unwrap();
         assert_eq!(control_center.view(), back, "as usual");

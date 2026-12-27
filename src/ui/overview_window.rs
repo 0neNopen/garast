@@ -110,6 +110,10 @@ impl Layout {
 }
 
 pub struct OverviewWindow {
+    origins: Vec<(WindowId, RectF)>,
+    returning: Option<WindowId>,
+    smooth: bool,
+    stage: Option<RectF>,
     /// `None` while it is closed.
     state: Option<OverviewState>,
     layout: Layout,
@@ -124,6 +128,10 @@ pub struct OverviewWindow {
 impl OverviewWindow {
     pub fn new(queue: Rc<EventQueue>) -> Result<Self> {
         Ok(Self {
+            origins: Vec::new(),
+            returning: None,
+            smooth: false,
+            stage: None,
             state: None,
             layout: Layout::default(),
             cards: WindowCards::default(),
@@ -143,6 +151,9 @@ impl OverviewWindow {
     }
 
     /// Opens with these windows and nothing typed. The caller shows it next.
+    pub fn set_origins(&mut self, origins: Vec<(WindowId, RectF)>) {
+        self.origins = origins;
+    }
     pub fn begin(&mut self, state: OverviewState) {
         self.state = Some(state);
         self.buttons = Buttons::default();
@@ -166,7 +177,39 @@ impl OverviewWindow {
             self.layout = Layout::around((grid.width, grid.height), place.scale);
             let pane = self.layout.pane;
             let rect = place.in_the_middle(pane.w, pane.h);
-            self.window.open(renderer, place, &rect)?;
+            self.smooth = renderer.smooth && !self.origins.is_empty();
+            if self.smooth {
+                // One temporary host spans all source and destination positions.
+                // Only the pane remains in the input region after flight.
+                let screen = place.monitor.bounds;
+                let dpi = place.monitor.dpi_scale();
+                let top = (place.top_clearance_dip * dpi).ceil() / dpi;
+                let stage = RectF::new(
+                    0.,
+                    top,
+                    screen.width() as f32 / dpi,
+                    screen.height() as f32 / dpi - top,
+                );
+                self.window.open(renderer, place, &stage)?;
+                let (x, y) = self.window.origin();
+                for (_, r) in &mut self.origins {
+                    r.x -= x;
+                    r.y -= y;
+                }
+                let layout = &mut self.layout;
+                for r in [
+                    &mut layout.pane,
+                    &mut layout.field,
+                    &mut layout.desktops,
+                    &mut layout.view,
+                ] {
+                    r.x += rect.x - x;
+                    r.y += rect.y - y;
+                }
+                self.stage = Some(RectF::new(0., 0., stage.w, stage.h));
+            } else {
+                self.window.open(renderer, place, &rect)?;
+            }
             self.pointer = cursor_position();
         }
         self.arrange();
@@ -186,6 +229,7 @@ impl OverviewWindow {
         // A few cards that are left stay close to the field.
         let y = view.y + ((view.h - grid.height) / 2.0).min(view.h * 0.12);
         self.cards.place(&grid, (x, y), scale);
+        self.cards.animate(&self.origins, self.smooth);
         self.buttons = Buttons::default();
     }
 
@@ -195,6 +239,10 @@ impl OverviewWindow {
     }
 
     pub fn hide(&mut self) {
+        self.returning = None;
+        self.stage = None;
+        self.origins = Vec::new();
+        self.smooth = false;
         self.state = None;
         self.cards.clear();
         self.window.hide();
@@ -305,8 +353,42 @@ impl OverviewWindow {
         Reaction::of(state.is_some_and(|state| state.step(&cards, key)))
     }
 
-    pub fn tick(&mut self, dt: f32) {
+    pub fn moving(&self) -> bool {
+        self.cards.moving() || self.returning.is_some()
+    }
+    pub fn returning(&self) -> bool {
+        self.returning.is_some()
+    }
+    pub fn select(&mut self, id: WindowId) -> bool {
+        if self.returning.is_some() {
+            return true;
+        }
+        if !self.smooth {
+            return false;
+        }
+        let Some((_, to)) = self.origins.iter().find(|(k, _)| *k == id) else {
+            return false;
+        };
+        if !self.cards.return_to(id, *to) {
+            return false;
+        }
+        self.returning = Some(id);
+        true
+    }
+
+    pub fn tick(&mut self, dt: f32) -> Option<WindowId> {
         self.window.tick(dt);
+        if self.cards.moving() {
+            self.cards.tick(dt);
+        }
+        if !self.cards.moving() {
+            return self.returning.take().filter(|&id| {
+                self.state
+                    .as_ref()
+                    .is_some_and(|s| s.shown().iter().any(|w| w.id == id))
+            });
+        }
+        None
     }
 
     /// Draws a frame. Does nothing while the overview is closed.
@@ -315,15 +397,19 @@ impl OverviewWindow {
             return Ok(());
         };
         let (s, dpi) = (self.window.scale(), self.window.dpi_scale());
-        let bounds = self.window.bounds();
-        let (width, height) = (bounds.width() as f32 / dpi, bounds.height() as f32 / dpi);
+        if let Some(stage) = self.stage {
+            self.window.limit_to(if self.cards.moving() {
+                &stage
+            } else {
+                &self.layout.pane
+            });
+        }
         let glass = Glass {
-            rect: RectF::new(0.0, 0.0, width, height),
+            rect: self.layout.pane,
             radius: theme::PANE_RADIUS * s,
             tint: renderer.style().popover(),
             rim: Rim::Dock,
         };
-        self.cards.show_pictures(self.window.picture_opacity(), dpi);
         let (layout, cards, buttons) = (&self.layout, &self.cards, &self.buttons);
         let tones = self.window.tones(renderer);
         self.window.render(renderer, &[glass], |canvas| {
@@ -368,7 +454,16 @@ impl OverviewWindow {
                     painter.caption(note, &line, TextAlign::Center);
                 });
             }
-        })
+        })?;
+        self.cards.show_pictures(
+            if self.smooth {
+                self.window.opacity().sqrt()
+            } else {
+                self.window.picture_opacity()
+            },
+            dpi,
+        );
+        Ok(())
     }
 }
 

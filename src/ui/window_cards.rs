@@ -6,6 +6,7 @@ use windows::Win32::Foundation::HWND;
 use crate::core::events::WindowId;
 use crate::core::geometry::{aspect_fit, RectF};
 use crate::core::open_windows::{arrange, shape_of, CardSize, Grid, OpenWindow};
+use crate::core::overview_state::Flight;
 use crate::platform::thumbnail::Thumbnail;
 use crate::platform::win_tracker::restored_size;
 use crate::ui::compositor::{Canvas, TextAlign};
@@ -151,6 +152,7 @@ impl Watched {
 pub struct WindowCards {
     watched: Vec<Watched>,
     cards: Vec<Card>,
+    flights: Vec<(WindowId, Flight)>,
     scale: f32,
 }
 
@@ -199,8 +201,65 @@ impl WindowCards {
         self.cards = grid.cards.iter().map(card).collect();
     }
 
+    /// Keep motion attached to the HWND when filtering changes the indices.
+    pub fn animate(&mut self, origins: &[(WindowId, RectF)], smooth: bool) {
+        let old = std::mem::take(&mut self.flights);
+        if !smooth {
+            return;
+        }
+        for (w, card) in self.watched.iter().zip(&self.cards) {
+            let id = w.id;
+            let mut flight = old
+                .iter()
+                .find(|(k, _)| *k == id)
+                .map(|(_, f)| *f)
+                .unwrap_or_else(|| {
+                    let from = origins
+                        .iter()
+                        .find(|(k, _)| *k == id)
+                        .map_or(card.card, |(_, r)| *r);
+                    Flight::new(from, card.card, from != card.card)
+                });
+            flight.retarget(card.card);
+            self.flights.push((id, flight));
+        }
+        self.tick(0.);
+    }
+    pub fn return_to(&mut self, id: WindowId, to: RectF) -> bool {
+        if let Some((_, f)) = self.flights.iter_mut().find(|(k, _)| *k == id) {
+            f.return_to(to);
+            true
+        } else {
+            false
+        }
+    }
+    pub fn moving(&self) -> bool {
+        self.flights.iter().any(|(_, f)| f.moving())
+    }
+    pub fn tick(&mut self, dt: f32) {
+        for ((_, flight), card) in self.flights.iter_mut().zip(&mut self.cards) {
+            flight.tick(dt);
+            let r = flight.rect();
+            let chrome = flight.chrome();
+            let scale = self
+                .scale
+                .min((r.w / 120.).max(0.01))
+                .min((r.h / 80.).max(0.01));
+            *card = Card::new(r, scale);
+            // Pictures start at the whole original frame and make room for their header.
+            let pad = PAD * scale * chrome;
+            let header = HEADER * scale * chrome;
+            card.picture = RectF::new(
+                r.x + pad,
+                r.y + header,
+                (r.w - 2. * pad).max(1.),
+                (r.h - pad - header).max(1.),
+            );
+        }
+    }
     /// Lets go of all pictures.
     pub fn clear(&mut self) {
+        self.flights.clear();
         self.watched.clear();
         self.cards.clear();
     }
@@ -268,8 +327,21 @@ impl WindowCards {
             };
             let plate = self.plate(index, canvas.dpi_scale());
             let text = card.text(canvas.label_width(window.name()));
+            let chrome = self.flights.get(index).map_or(1., |(_, f)| f.chrome());
+            if !self.flights.is_empty() {
+                let radius = CARD_RADIUS * self.scale;
+                canvas.fill(&card.card, radius, theme::CARD_HIGHLIGHT.with_alpha(0.045));
+                canvas.outline(
+                    &card.card,
+                    radius,
+                    1. / canvas.dpi_scale(),
+                    theme::CARD_EDGE,
+                );
+            }
             tones.draw(canvas, &text, |painter| {
-                draw_card(painter, window, card, look);
+                painter.canvas.faded(chrome, |canvas| {
+                    draw_card(&mut Painter::new(canvas), window, card, look)
+                });
                 if let Some(plate) = plate {
                     // White below dark text, and black below light text.
                     let color = painter.ink.halo.with_alpha(PLATE);
@@ -278,7 +350,9 @@ impl WindowCards {
             });
             // A wide card may end above another window than the one below its name.
             tones.draw(canvas, &card.close, |painter| {
-                draw_end(painter, window, card, look);
+                painter.canvas.faded(chrome, |canvas| {
+                    draw_end(&mut Painter::new(canvas), window, card, look)
+                });
             });
         }
     }

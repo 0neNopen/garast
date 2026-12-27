@@ -47,6 +47,60 @@ pub struct ItemWindow {
     pub process: Process,
 }
 
+/// Animation state follows the app key across reconciliations.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AppMotion {
+    enter: Spring1D,
+    press: Spring1D,
+    focus: Spring1D,
+    launch: Spring1D,
+}
+impl AppMotion {
+    fn new(enter: bool) -> Self {
+        let mut m = Self {
+            enter: Spring1D::new(if enter { 0. } else { 1. }, 32., 0.003),
+            press: Spring1D::new(1., 56., 0.001),
+            focus: Spring1D::new(0., 38., 0.003),
+            launch: Spring1D::new(0., 41., 0.012),
+        };
+        m.enter.set_target(1.);
+        m
+    }
+    fn settle(&mut self, focused: bool) {
+        self.enter.snap_to(1.);
+        self.press.snap_to(1.);
+        self.launch.snap_to(0.);
+        self.focus.snap_to(focused as u8 as f32);
+    }
+    fn tick(&mut self, dt: f32) {
+        self.enter.tick(dt);
+        self.press.tick(dt);
+        self.focus.tick(dt);
+        self.launch.tick(dt);
+        // Reverse once, near the crest. The spring carries its velocity into the return.
+        if self.launch.target() > 0. && self.launch.value() >= 6.75 {
+            self.launch.set_target(0.);
+        }
+    }
+    fn moving(&self) -> bool {
+        [self.enter, self.press, self.focus, self.launch]
+            .iter()
+            .any(|s| !s.is_settled())
+    }
+    pub fn scale(&self) -> f32 {
+        (0.72 + 0.28 * self.enter.value()) * self.press.value()
+    }
+    pub fn opacity(&self) -> f32 {
+        self.enter.value()
+    }
+    pub fn rise(&self) -> f32 {
+        self.launch.value()
+    }
+    pub fn focus(&self) -> f32 {
+        self.focus.value()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct DockItem {
     pub app: PinnedApp,
@@ -55,6 +109,7 @@ pub struct DockItem {
     pub windows: Vec<ItemWindow>,
     pub focused: bool,
     size: Spring1D,
+    pub motion: AppMotion,
 }
 
 impl DockItem {
@@ -167,6 +222,7 @@ struct Press {
 
 #[derive(Debug)]
 pub struct DockState {
+    smooth: bool,
     items: Vec<DockItem>,
     mode: VisibilityMode,
     fullscreen: bool,
@@ -202,6 +258,7 @@ pub struct DockState {
 impl DockState {
     pub fn new(mode: VisibilityMode) -> Self {
         Self {
+            smooth: false,
             items: Vec::new(),
             mode,
             fullscreen: false,
@@ -226,6 +283,14 @@ impl DockState {
         }
     }
 
+    pub fn set_smooth(&mut self, smooth: bool) {
+        self.smooth = smooth;
+        if !smooth {
+            for item in &mut self.items {
+                item.motion.settle(item.focused);
+            }
+        }
+    }
     pub fn items(&self) -> &[DockItem] {
         &self.items
     }
@@ -283,6 +348,7 @@ impl DockState {
                 pinned: true,
                 windows: Vec::new(),
                 focused: false,
+                motion: AppMotion::new(self.smooth),
                 size: size_of(&app.id),
             })
             .collect();
@@ -303,6 +369,7 @@ impl DockState {
                     pinned: false,
                     windows: Vec::new(),
                     focused: false,
+                    motion: AppMotion::new(self.smooth),
                     size: size_of(&window.app.id),
                 });
             }
@@ -322,6 +389,16 @@ impl DockState {
                     minimized: window.minimized,
                     process: window.process.clone(),
                 });
+            }
+        }
+        for item in &mut items {
+            if let Some(previous) = old.iter().find(|i| same_key(i.key(), item.key())) {
+                item.motion = previous.motion;
+            }
+            if self.smooth {
+                item.motion.focus.set_target(item.focused as u8 as f32);
+            } else {
+                item.motion.settle(item.focused);
             }
         }
         self.items = items;
@@ -498,6 +575,17 @@ impl DockState {
     }
 
     pub fn press(&mut self, target: DockTarget, x: f32) {
+        if self.smooth {
+            for (i, item) in self.items.iter_mut().enumerate() {
+                item.motion
+                    .press
+                    .set_target(if target == DockTarget::App(i) {
+                        0.92
+                    } else {
+                        1.
+                    });
+            }
+        }
         self.press = self.anchor(target).map(|on| Press {
             on,
             start_x: x,
@@ -535,6 +623,9 @@ impl DockState {
         let dragged = self.dragging().map(|(index, _)| index);
         let slot = self.drop_slot.take();
         let press = self.press.take()?;
+        for item in &mut self.items {
+            item.motion.press.set_target(1.);
+        }
         self.sync_slide();
         match (dragged, slot) {
             (Some(from), Some(slot)) => {
@@ -543,7 +634,13 @@ impl DockState {
             }
             _ if press.moved => None,
             _ => match self.find(&press.on).filter(|on| over == Some(*on))? {
-                DockTarget::App(index) => self.click_action(index),
+                DockTarget::App(index) => {
+                    let action = self.click_action(index);
+                    if self.smooth && matches!(action, Some(UiAction::Launch(_))) {
+                        self.items[index].motion.launch.set_target(7.5);
+                    }
+                    action
+                }
                 DockTarget::Launcher => Some(UiAction::Toggle(Popover::Launcher)),
                 DockTarget::Tray => Some(UiAction::OpenTray),
                 DockTarget::Controls => Some(UiAction::Toggle(Popover::ControlCenter)),
@@ -555,6 +652,9 @@ impl DockState {
     }
 
     pub fn cancel_drag(&mut self) {
+        for item in &mut self.items {
+            item.motion.press.set_target(1.);
+        }
         self.press = None;
         self.drop_slot = None;
         self.sync_slide();
@@ -838,7 +938,10 @@ impl DockState {
 
     pub fn needs_animation_tick(&self) -> bool {
         !self.slide.is_settled()
-            || self.items.iter().any(|item| !item.size.is_settled())
+            || self
+                .items
+                .iter()
+                .any(|item| item.motion.moving() || !item.size.is_settled())
             || self.caught.is_some()
     }
 
@@ -850,6 +953,7 @@ impl DockState {
         self.caught.take_if(|(_, age)| *age >= BOUNCE);
         for item in &mut self.items {
             item.size.tick(dt);
+            item.motion.tick(dt);
         }
     }
 }
@@ -1739,5 +1843,35 @@ mod tests {
         assert_eq!(state.icon_sizes(), [62.0, 50.0]);
         state.reconcile(&[pin("b"), pin("a")], &[], None);
         assert_eq!(state.icon_sizes(), [50.0, 62.0], "springs follow their app");
+    }
+
+    #[test]
+    fn app_gestures_settle_and_respect_motion_preferences() {
+        let mut s = state(&["a"], &[], None);
+        s.set_smooth(true);
+        s.press(DockTarget::App(0), 0.);
+        s.tick(0.06);
+        assert!((0.92..0.99).contains(&s.items()[0].motion.scale()));
+        assert!(matches!(
+            s.release(Some(DockTarget::App(0))),
+            Some(UiAction::Launch(_))
+        ));
+        let mut peak = 0f32;
+        for _ in 0..25 {
+            s.tick(0.016);
+            peak = peak.max(s.items()[0].motion.rise());
+        }
+        assert!((6.0..8.1).contains(&peak));
+        assert!(!s.needs_animation_tick());
+        s.reconcile(&[pin("a")], &[window(1, "b")], None);
+        assert_eq!(s.items()[1].motion.opacity(), 0.);
+        s.tick(0.03);
+        assert!((0.72..1.).contains(&s.items()[1].motion.scale()));
+        s.reconcile(&[pin("a")], &[window(1, "b")], Some(1));
+        s.tick(0.03);
+        assert!((0.01..0.99).contains(&s.items()[1].motion.focus()));
+        s.set_smooth(false);
+        assert_eq!(s.items()[1].motion.focus(), 1.);
+        assert!(!s.needs_animation_tick());
     }
 }

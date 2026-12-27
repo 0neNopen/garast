@@ -1,7 +1,91 @@
 //! All open windows at once: what the filter leaves of them, and which one is chosen.
 
+use crate::core::animation::Spring1D;
 use crate::core::events::{Key, WindowId};
-use crate::core::geometry::RectF;
+use crate::core::geometry::{RectF, RectPx};
+
+/// Clamp the visible part before subtracting the monitor origin and applying DPI.
+pub fn origin(source: Option<RectPx>, screen: RectPx, dpi: f32) -> RectF {
+    let r = source
+        .map(|r| r.intersection(&screen))
+        .filter(|r| !r.is_empty());
+    if let Some(r) = r {
+        RectF::new(
+            (r.left - screen.left) as f32 / dpi,
+            (r.top - screen.top) as f32 / dpi,
+            r.width() as f32 / dpi,
+            r.height() as f32 / dpi,
+        )
+    } else {
+        RectF::new(
+            screen.width() as f32 / dpi / 2. - 20.,
+            screen.height() as f32 / dpi - 40.,
+            40.,
+            40.,
+        )
+    }
+}
+
+/// One progress spring coordinates all four edges of a live window.
+#[derive(Debug, Clone, Copy)]
+pub struct Flight {
+    from: RectF,
+    to: RectF,
+    fly: Spring1D,
+    initial_chrome: f32,
+    returning: bool,
+}
+impl Flight {
+    pub fn new(from: RectF, to: RectF, smooth: bool) -> Self {
+        let mut fly = Spring1D::new(if smooth { 0. } else { 1. }, 34., 0.003);
+        fly.set_target(1.);
+        Self {
+            from,
+            to,
+            fly,
+            initial_chrome: 0.,
+            returning: false,
+        }
+    }
+    pub fn retarget(&mut self, to: RectF) {
+        if self.to == to || self.returning {
+            return;
+        }
+        let chrome = self.chrome();
+        *self = Self::new(self.rect(), to, true);
+        self.initial_chrome = chrome;
+    }
+    pub fn return_to(&mut self, to: RectF) {
+        let chrome = self.chrome();
+        *self = Self::new(self.rect(), to, true);
+        self.returning = true;
+        self.initial_chrome = chrome;
+        self.fly = Spring1D::new(0., 55., 0.003);
+        self.fly.set_target(1.);
+    }
+    pub fn tick(&mut self, dt: f32) {
+        self.fly.tick(dt);
+    }
+    pub fn moving(&self) -> bool {
+        !self.fly.is_settled()
+    }
+    pub fn rect(&self) -> RectF {
+        let a = self.from;
+        let b = self.to;
+        if !self.moving() {
+            return b;
+        }
+        let mix = |x: f32, y: f32| x + (y - x) * self.fly.value();
+        RectF::new(mix(a.x, b.x), mix(a.y, b.y), mix(a.w, b.w), mix(a.h, b.h))
+    }
+    pub fn chrome(&self) -> f32 {
+        if self.returning {
+            return self.initial_chrome * (1. - self.fly.value());
+        }
+        let t = ((self.fly.value() - 0.35) / 0.65).clamp(0., 1.);
+        self.initial_chrome + (1. - self.initial_chrome) * t
+    }
+}
 use crate::core::open_windows::{first_choice, keep_places, neighbor, OpenWindow};
 use crate::core::text_field;
 
@@ -221,5 +305,47 @@ mod tests {
         assert!(!state.has_windows() && state.chosen().is_none());
         state.refresh(windows());
         assert_eq!(chosen(&state), Some(2));
+    }
+
+    #[test]
+    fn flight_retargets_from_the_current_frame_then_returns_once() {
+        let a = RectF::new(140., 20., 1060., 640.);
+        let b = RectF::new(420., 220., 360., 260.);
+        let c = RectF::new(840., 260., 390., 270.);
+        let mut f = Flight::new(a, b, true);
+        assert_eq!(f.rect(), a);
+        assert_eq!(f.chrome(), 0.);
+        f.tick(0.07);
+        let halfway = f.rect();
+        assert!(halfway.x > a.x && halfway.x < b.x);
+        f.retarget(c);
+        assert_eq!(f.rect(), halfway);
+        for _ in 0..16 {
+            f.tick(0.016);
+        }
+        assert_eq!(f.rect(), c);
+        assert!(!f.moving());
+        f.return_to(a);
+        for _ in 0..10 {
+            f.tick(0.016);
+        }
+        assert_eq!(f.rect(), a);
+        assert_eq!(f.chrome(), 0.);
+        assert!(!f.moving());
+        let snap = Flight::new(a, b, false);
+        assert!(!snap.moving());
+        assert_eq!(snap.rect(), b);
+    }
+    #[test]
+    fn desktop_origins_have_monitor_relative_coordinates() {
+        let screen = RectPx::new(-1920, 0, 0, 1200);
+        let r = RectPx::new(-1940, 300, -900, 1560);
+        assert_eq!(
+            origin(Some(r), screen, 1.5),
+            RectF::new(0., 200., 680., 600.)
+        );
+        let fallback = origin(None, screen, 1.5);
+        assert_eq!(fallback.center_x(), 640.);
+        assert_eq!(fallback.bottom(), 800.);
     }
 }

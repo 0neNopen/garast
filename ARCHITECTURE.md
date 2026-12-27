@@ -419,3 +419,21 @@ The radio worker listens for connectivity changes and publishes the active adapt
 ### Placement and contrast
 
 Placement carries the configured top clearance in DIPs. The default is 24. The same executable name predicate applies to window discovery, foreground classification and the last process check. The backdrop worker maps the unobscured strip above the dock on existing events. Gaps in the strip provide no new reading. Each section consumes its own projected luminance and keeps the same hysteresis and spring as the pane. Screen maps are released after observation. Drawing a speed sample never starts a screen read.
+
+## Phase 6 · Modular layout and motion
+
+### Layout and input
+
+`core/dock_layout_config.rs` maps TOML strings to seven unique modules and two boundary tokens. Invalid tokens are skipped. The parser restores Apps or the default layout as needed. The default order defers its Apps boundary to `control_pill_style`. Custom boundaries determine the style picker. A second collapse pass applies visibility, network style, app count and available hardware. Across hidden items a gap wins over a divider.
+
+`ui/dock_layout.rs` builds a taffy flex row of strips. Each nonempty strip contributes a rectangle to `DockLayoutSnapshot::pills()`. The app strip reserves the magnification envelope. Dock ink follows logical targets, the spectrum uses one coordinate system across all groups, and window regions leave the gaps open. Placement uses the invoking zone when available and clamps the result to the monitor and configured clearance.
+
+Alt-drag records the original module centers. `ui/dock_motion.rs` keeps those thresholds fixed while previewing slot changes and interpolating neighboring geometry. Releasing writes the order. Losing capture cancels the preview. App drags continue through `DockState`. The builder and Appearance sample consume the same order and geometry.
+
+### Rendering and ownership
+
+`App::sync_animation` combines `smooth_animations`, `SPI_GETCLIENTAREAANIMATION` and Energy Saver. `HoverCapsule` tracks four rectangle components and opacity. The pointer reflection uses the existing Direct2D target. Reconciliation keeps motion by app key, retaining departing icon geometry only during reflow. The slide value also drives the dock and wave composition roots. No new periodic animation worker is required.
+
+A popover owns its root transform, reveal and shadow geometry. The horizontal pivot comes from the invocation point, clamped to the bottom edge. A reveal alone can change composition properties without repainting the foreground. Ordinary dismissal returns focus before reversing the reveal. Switching views or exiting may tear down immediately. A preview changing apps uses the larger dimensions as a temporary envelope. Its live thumbnail handles survive only as long as their side of the crossfade.
+
+Overview uses one temporary surface covering the monitor below the clearance. Origins are intersected with monitor bounds and converted from physical screen pixels to stage DIPs. Minimized windows start at the dock or a bottom-center fallback. Flights are keyed by window ID, so a filter changes destinations without changing identities. The pane limits the input region once cards settle. The selected card returns before activation. Close releases all DWM registrations and the stage.

@@ -4,7 +4,7 @@ A standalone, open-source dock and desktop shell replacement for Windows 11. Wri
 
 ## Why `rust-dock`?
 
-- **Bottom-centered layout.** A stable status island sits beside pinned and running apps. Settings → Dock reserves space above popovers for top-edge bars.
+- **Bottom-centered layout.** Arrange launch, app and status controls in one or more floating glass pills. Settings → Dock reserves space above popovers for top-edge bars.
 - **Native rendering.** Win32 and Windows.UI.Composition provide the window system and blurred backdrop. Direct2D, DirectWrite and taffy draw and arrange the controls. The target on 8 GB PCs is under 30 MB idle working set with no browser processes.
 - **Crash-Safe Windows Taskbar Replacement:** Optionally hides `Shell_TrayWnd` backed by a detached trampoline watchdog (`rust-dock-watchdog.exe`) that restores the Windows taskbar in `< 60 ms` even after `taskkill /T /F` or a crash.
 - **Anti-AI-Slop Visual Craft:** Restrained Clear Liquid Glass with crisp 1px specular rims, modular floating pills, pure Direct2D vector chrome iconography, adaptive `Auto / Dark / Light` contrast, and critically damped spring physics — zero neon defaults, zero glowing halos, zero emoji UI chrome.
@@ -106,3 +106,20 @@ excluded_apps = []          # e.g. ["example-overlay.exe"]
 ```
 
 Sound uses the same application names and icons as the dock. If a browser shares one audio session with several apps, the mixer uses a unique active media identity when available. A combined name means that the volume slider affects a shared session. Automatic contrast follows the desktop separately under each dock section.
+
+## Phase 6 · Customize the dock
+
+Hold **Alt** and drag the clock, launcher, tray, controls, network speed or battery across the dock. Release to save the new order. Drag a pinned app normally to reorder your pins.
+
+In **Settings → Dock → Dock layout**, select a chip and use the arrows to move it, including the whole Apps strip. **Pill split** opens or joins a gap. **Divider** adds or removes an engraved line. These controls edit the boundary after the selected chip, or before the last chip. **Reset layout** restores the original attached order. Check the result on the dock or in the **Appearance** preview.
+
+For example, this single line in `config.toml` places the clock and transfer rates on the left, apps in the middle, and the remaining controls on the right.
+
+```toml
+dock_layout = ["clock", "net_speed", "gap", "launcher", "divider", "apps", "gap", "tray", "controls", "battery"]
+smooth_animations = true
+```
+
+The default layout still follows **Control island**. In a custom layout, **Attached** joins all groups with dividers. **Detached** can add a split next to Apps. Hidden modules keep their saved slots. Unavailable hardware and empty groups take no space.
+
+**Smooth animations** controls the moving hover highlight, app motion, popover bloom, preview glide and window flights in Overview. Windows client-area animation preferences and Energy Saver take priority. To see Overview, use ``Alt+` `` or the configured shortcut. Type to filter, then select a card or press Enter to switch.

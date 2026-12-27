@@ -3,7 +3,11 @@ use crate::config::{Config, NetStyle, NetUnit};
 use std::time::Duration;
 
 pub fn width(config: &Config) -> Option<f32> {
-    if !config.show_dock_net_speed {
+    if !config.show_dock_net_speed
+        || !config
+            .dock_layout
+            .contains(&crate::core::dock_layout_config::DockModuleToken::NetSpeed)
+    {
         return None;
     }
     match config.net_speed_style {
@@ -237,6 +241,12 @@ mod tests {
                 );
             }
         }
+        let hidden = Config::parse("dock_layout=['clock','apps']").unwrap();
+        assert_eq!(
+            width(&hidden),
+            None,
+            "an omitted badge must not start the sampler"
+        );
         assert_eq!(
             width(&Config {
                 show_dock_net_speed: false,

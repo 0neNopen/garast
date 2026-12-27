@@ -1,5 +1,90 @@
 //! Critically damped springs and the magnification wave.
 
+use super::geometry::RectF;
+
+/// Position, extent and opacity of one highlight within a group of siblings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HoverCapsule {
+    group: Option<usize>,
+    axes: [Spring1D; 4],
+    opacity: Spring1D,
+}
+impl Default for HoverCapsule {
+    fn default() -> Self {
+        Self {
+            group: None,
+            axes: [Spring1D::new(0., 42., 0.09); 4],
+            opacity: Spring1D::new(0., 36., 0.004),
+        }
+    }
+}
+impl HoverCapsule {
+    pub fn follow(&mut self, to: Option<(usize, RectF)>, smooth: bool) {
+        if let Some((group, r)) = to {
+            let jump = !smooth || self.group != Some(group) || self.opacity.target() == 0.;
+            for (axis, value) in self.axes.iter_mut().zip([r.x, r.y, r.w, r.h]) {
+                if jump {
+                    axis.snap_to(value);
+                } else {
+                    axis.set_target(value);
+                }
+            }
+            self.group = Some(group);
+        } else {
+            for axis in &mut self.axes {
+                axis.snap_to(axis.value());
+            }
+        }
+        let alpha = if to.is_some() { 1. } else { 0. };
+        if smooth {
+            self.opacity.set_target(alpha);
+        } else {
+            self.opacity.snap_to(alpha);
+        }
+    }
+    pub fn rect(&self) -> RectF {
+        let [x, y, w, h] = self.axes.map(|s| s.value());
+        RectF::new(x, y, w, h)
+    }
+    pub fn alpha(&self) -> f32 {
+        self.opacity.value().clamp(0., 1.)
+    }
+    pub fn moving(&self) -> bool {
+        !self.opacity.is_settled() || self.axes.iter().any(|s| !s.is_settled())
+    }
+    pub fn tick(&mut self, dt: f32) {
+        self.opacity.tick(dt);
+        for s in &mut self.axes {
+            s.tick(dt);
+        }
+    }
+}
+
+/// A local rim reflection follows the mouse exactly. Only its intensity eases.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Reflection {
+    pub point: (f32, f32),
+    fade: HoverCapsule,
+}
+impl Reflection {
+    pub fn follow(&mut self, point: Option<(f32, f32)>, smooth: bool) {
+        if let Some(p) = point {
+            self.point = p;
+        }
+        self.fade
+            .follow(point.map(|_| (0, RectF::default())), smooth);
+    }
+    pub fn alpha(&self) -> f32 {
+        self.fade.alpha()
+    }
+    pub fn tick(&mut self, dt: f32) {
+        self.fade.tick(dt);
+    }
+    pub fn moving(&self) -> bool {
+        self.fade.moving()
+    }
+}
+
 /// A critically damped spring: it approaches its target without overshoot.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spring1D {
@@ -244,5 +329,33 @@ mod tests {
     fn a_maximum_below_the_base_never_shrinks_icons() {
         let row = compute_magnified_sizes(3, Some(center(1)), BASE, 20.0, GAP, RADIUS);
         assert_eq!(row, vec![BASE; 3]);
+    }
+
+    #[test]
+    fn hover_enters_in_place_glides_only_with_siblings_and_sleeps() {
+        let a = RectF::new(150., 50., 36., 25.);
+        let b = RectF::new(210., 60., 89., 30.);
+        let mut c = HoverCapsule::default();
+        c.follow(Some((0, a)), true);
+        assert_eq!(c.rect(), a);
+        assert_eq!(c.alpha(), 0.);
+        c.tick(0.03);
+        assert!(c.alpha() > 0. && c.alpha() < 1.);
+        c.follow(Some((0, b)), true);
+        c.tick(0.02);
+        assert!(c.rect().x > a.x && c.rect().x < b.x && c.rect().w > a.w);
+        c.follow(Some((1, a)), true);
+        assert_eq!(c.rect(), a);
+        c.follow(None, true);
+        for _ in 0..50 {
+            c.tick(0.016);
+        }
+        assert!(!c.moving());
+        assert_eq!(c.alpha(), 0.);
+        c.follow(Some((1, b)), false);
+        assert_eq!(c.rect(), b);
+        assert_eq!(c.alpha(), 1.);
+        c.follow(None, false);
+        assert!(!c.moving());
     }
 }

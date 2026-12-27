@@ -713,6 +713,12 @@ unsafe fn try_state<'a>(hwnd: HWND) -> Option<&'a WindowState> {
     (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref()
 }
 
+/// Alt is reserved for moving dock modules, never for dragging app icons.
+pub fn alt_pressed() -> bool {
+    // SAFETY: inspect the current thread's key state for this mouse message.
+    unsafe { GetKeyState(VK_MENU.0.into()) < 0 }
+}
+
 /// The key of a `WM_KEYDOWN`, and which modifiers are held down with it.
 fn key_press(wparam: WPARAM, lparam: LPARAM) -> KeyPress {
     /// Set if the key was already down.

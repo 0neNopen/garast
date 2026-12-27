@@ -19,9 +19,9 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap1, ID2D1BitmapBrush1, ID2D1DeviceContext, ID2D1DeviceContext3,
-    ID2D1Factory, ID2D1Factory1, ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1RenderTarget,
-    ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_ALIASED,
-    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_BRUSH_PROPERTIES1,
+    ID2D1Factory, ID2D1Factory1, ID2D1LinearGradientBrush, ID2D1PathGeometry,
+    ID2D1RadialGradientBrush, ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_BRUSH_PROPERTIES1,
     D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
     D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
     D2D1_BRUSH_PROPERTIES, D2D1_CAP_STYLE_ROUND, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
@@ -30,8 +30,8 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_INTERPOLATION_MODE_LINEAR, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
     D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
     D2D1_LINE_JOIN_ROUND, D2D1_PRIMITIVE_BLEND_COPY, D2D1_PRIMITIVE_BLEND_SOURCE_OVER,
-    D2D1_ROUNDED_RECT, D2D1_SPRITE_OPTIONS_NONE, D2D1_STROKE_STYLE_PROPERTIES,
-    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_SPRITE_OPTIONS_NONE,
+    D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP,
@@ -231,6 +231,7 @@ struct Gpu {
     /// For `Rim::Dock` and `Rim::Control`.
     rims: [ID2D1LinearGradientBrush; 2],
     sheen: ID2D1LinearGradientBrush,
+    reflection: ID2D1RadialGradientBrush,
     /// White light that fades from the top to the bottom.
     gleam: ID2D1LinearGradientBrush,
     round_stroke: ID2D1StrokeStyle,
@@ -264,6 +265,26 @@ impl Gpu {
                 Self::vertical_gradient(&context, theme::GLASS_RIM)?,
                 Self::vertical_gradient(&context, theme::GLASS_RIM_PILL_CONTROL)?,
             ];
+            let target: &ID2D1RenderTarget = &context;
+            let stops =
+                [(0., 1.), (0.43, 0.54), (1., 0.)].map(|(position, a)| D2D1_GRADIENT_STOP {
+                    position,
+                    color: d2d_color(ColorRgba::hex(0xffffff, a)),
+                });
+            let stops = target.CreateGradientStopCollection(
+                &stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )?;
+            let reflection = target.CreateRadialGradientBrush(
+                &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                    radiusX: 90.,
+                    radiusY: 65.,
+                    ..Default::default()
+                },
+                None,
+                &stops,
+            )?;
             let sheen = Self::vertical_gradient(&context, theme::GLASS_SHEEN)?;
             let gleam = Self::vertical_gradient(&context, theme::GLASS_GLEAM)?;
             let d2d_factory: &ID2D1Factory = &factory;
@@ -283,6 +304,7 @@ impl Gpu {
                 solid,
                 rims,
                 sheen,
+                reflection,
                 gleam,
                 round_stroke,
                 glyphs: Glyphs::new(d2d_factory.clone()),
@@ -509,10 +531,40 @@ pub struct GlassSurface {
     /// The frost of the first pane of a dialog.
     dense_frost: Option<FrostBrush>,
     root: ContainerVisual,
-    _target: DesktopWindowTarget,
+    target: DesktopWindowTarget,
+}
+
+/// Composition uses physical pixels for this root and its children.
+pub(crate) fn transform(root: &ContainerVisual, center: (f32, f32), scale: f32, offset_y: f32) {
+    let _ = root.SetCenterPoint(Vector3 {
+        X: center.0,
+        Y: center.1,
+        Z: 0.,
+    });
+    let _ = root.SetScale(Vector3 {
+        X: scale,
+        Y: scale,
+        Z: 1.,
+    });
+    let _ = root.SetOffset(Vector3 {
+        X: 0.,
+        Y: offset_y,
+        Z: 0.,
+    });
+}
+impl Drop for GlassSurface {
+    fn drop(&mut self) {
+        // Release the visual tree and its swap-chain brush before the next
+        // device trim, even when the hidden host HWND is kept for reuse.
+        let _ = self.target.SetRoot(None);
+        let _ = self.foreground.SetBrush(None);
+    }
 }
 
 impl GlassSurface {
+    pub fn set_transform(&self, center_px: (f32, f32), scale: f32, offset_y_px: f32) {
+        transform(&self.root, center_px, scale, offset_y_px);
+    }
     pub fn set_opacity(&self, opacity: f32) {
         let _ = self.root.SetOpacity(opacity);
     }
@@ -901,6 +953,7 @@ impl Sheet {
 
 /// Owns the GPU device, the icon bitmaps and the composition thread context.
 pub struct Renderer {
+    pub smooth: bool,
     bitmaps: BitmapCache<ID2D1Bitmap1>,
     missing: HashSet<String>,
     fonts: Fonts,
@@ -935,6 +988,7 @@ impl Renderer {
             missing: HashSet::new(),
             fonts: Fonts::new()?,
             gpu: Gpu::new()?,
+            smooth: true,
             style: GlassStyle::of(&Config::default()),
             dark: 0.0,
             waits: true,
@@ -1007,6 +1061,11 @@ impl Renderer {
     pub fn trim(&self) {
         // SAFETY: no drawing is in progress on this single-threaded device.
         unsafe {
+            // A full-monitor Overview can leave large unused intermediate
+            // textures in Direct2D even after its swap chain has gone.
+            if let Ok(device) = self.gpu.context.GetDevice() {
+                device.ClearResources(0);
+            }
             // Direct3D frees what was released only with the next flush.
             if let Ok(context) = self.gpu.d3d.GetImmediateContext() {
                 context.Flush();
@@ -1033,7 +1092,7 @@ impl Renderer {
             least_blur: 0.0,
             dense_frost: None,
             root,
-            _target: target,
+            target,
         })
     }
 
@@ -1459,10 +1518,11 @@ impl Renderer {
             }
         };
         let s = layout.scale;
+        let tint = self.style.tint;
         let pill = |rect: &RectF| Glass {
             rect: place(rect),
             radius: theme::DOCK_CORNER_RADIUS * s,
-            tint: self.style.tint,
+            tint,
             rim: Rim::Dock,
         };
         let tooltip = layout.tooltip.as_ref().map(|rect| Glass {
@@ -1474,7 +1534,8 @@ impl Renderer {
         let pills: Vec<Glass> = layout.pills().iter().map(pill).collect();
         let mut glass = if is_bent { Vec::new() } else { pills.clone() };
         glass.extend(tooltip);
-        let hovered = state.hovered().filter(|_| state.dragging().is_none());
+        glass.extend(layout.lifted.as_ref().map(pill));
+
         // A button is lit as long as what it opened.
         let inks = self.inks();
         let local = |target, fallback: Ink| {
@@ -1483,7 +1544,7 @@ impl Renderer {
                 .map_or(fallback, |share| inks[0].toward(&inks[1], share))
         };
         let opener = state.opener();
-        let is_lit = |target| hovered == Some(target) || opener == Some(target);
+        let is_lit = |target| opener == Some(target) && state.hovered() != Some(target);
         self.render(surface, &glass, s, |canvas| {
             let ink = canvas.ink();
             for pill in &pills {
@@ -1493,8 +1554,16 @@ impl Renderer {
                     canvas.glass(pill);
                 }
             }
+            for pane in &pills {
+                canvas.reflection(pane, &layout.reflection);
+            }
+            Painter::new(canvas).hover_capsule(&layout.capsule, theme::BUTTON_RADIUS * s);
             for divider in &layout.dividers {
                 canvas.separator(divider);
+            }
+            if let Some(rect) = &layout.lifted {
+                canvas.glass(&pill(rect));
+                canvas.highlight(rect, theme::BUTTON_RADIUS * s);
             }
             if let Some(slot) = &layout.launcher {
                 let ink = local(DockTarget::Launcher, ink);
@@ -1543,10 +1612,11 @@ impl Renderer {
             }
             for (index, item) in state.items().iter().enumerate() {
                 let being_dragged = layout.drag_icon.is_some_and(|(i, _)| i == index);
-                let opacity = if being_dragged { 0.3 } else { 1.0 };
+                let opacity = item.motion.opacity() * if being_dragged { 0.3 } else { 1.0 };
                 let icon = &layout.icons[index];
-                let grows = icon.w * (state.bounce(item) - 1.0) / 2.0;
-                let icon = place_icon(&icon.inset(-grows, -grows));
+                let grows = icon.w * (item.motion.scale() * state.bounce(item) - 1.0) / 2.0;
+                let mut icon = place_icon(&icon.inset(-grows, -grows));
+                icon.y -= item.motion.rise() * s;
                 canvas.icon(item.key(), item.name(), &icon, opacity);
                 if let Some(dots) = &layout.dots[index] {
                     let ink = local(DockTarget::App(index), ink);
@@ -1557,9 +1627,26 @@ impl Renderer {
                     };
                     let step = canvas.whole_pixels(dots.step);
                     for x in dots.centers(step) {
-                        canvas.dot(x, dots.cy, dots.diameter, color);
+                        let w = if dots.count > 1 {
+                            dots.width.min(step - 0.5 / dpi)
+                        } else {
+                            dots.width
+                        };
+                        let h = dots.diameter;
+                        let slot = RectF::new(x - w / 2., dots.cy - h / 2., w, h);
+                        canvas.fill(
+                            &slot,
+                            h / 2.,
+                            ColorRgba {
+                                a: color.a * opacity,
+                                ..color
+                            },
+                        );
                     }
                 }
+            }
+            for (key, name, rect, opacity) in &layout.leaving {
+                canvas.icon(key, name, rect, *opacity);
             }
             if let Some(indicator) = &layout.drop_indicator {
                 canvas.mark(indicator, indicator.w / 2.0, ink.primary);
@@ -1844,6 +1931,33 @@ impl Canvas<'_> {
                 self.gpu
                     .context
                     .FillRectangle(&d2d_rect(side), self.solid(color));
+            }
+        }
+    }
+
+    /// The radial brush is clipped by the two rounded strokes themselves.
+    pub fn reflection(&self, glass: &Glass, light: &crate::core::animation::Reflection) {
+        let (x, y) = light.point;
+        if light.alpha() <= 0. || !glass.rect.contains(x, y) {
+            return;
+        }
+        let line = self.hairline_width();
+        let brush = &self.gpu.reflection;
+        let strength = light.alpha() * (0.065 + 0.048 * self.ink().primary.r);
+        // SAFETY: the brush belongs to the active device and is reused on this thread only.
+        unsafe {
+            brush.SetCenter(Vector2 { X: x, Y: y });
+            brush.SetRadiusX(92. * self.scale());
+            brush.SetRadiusY(70. * self.scale());
+            for (width, inset, alpha) in [
+                (line, 1.5 * line, strength),
+                (3. * line, 3.5 * line, strength * 0.27),
+            ] {
+                brush.SetOpacity(alpha);
+                let shape = inset_shape(&glass.rect, glass.radius, inset);
+                self.gpu
+                    .context
+                    .DrawRoundedRectangle(&shape, brush, width, None);
             }
         }
     }
