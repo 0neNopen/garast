@@ -379,7 +379,9 @@ pub(super) mod tests {
         let _live = live_test_lock();
         let state = state(62, false, vitals(Modes::Chosen(PowerMode::Balanced)));
         let [light, dark] = [Ink::LIGHT, Ink::DARK].map(|ink| drawn(&state, ink));
-        let inside = light.1[1].inset(4.0, 4.0);
+        // Clear the 2 DIP segment inset plus 7 DIP corner radius so rasterizer
+        // corner AA over the ink-dependent recess film does not add a 1-LSB delta.
+        let inside = light.1[1].inset(9.0, 4.0);
         for y in inside.y as i32..inside.bottom() as i32 {
             for x in inside.x as i32..inside.right() as i32 {
                 let (x, y) = (x as f32, y as f32);

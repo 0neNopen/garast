@@ -3282,7 +3282,7 @@ pub(crate) mod tests {
                         _ => pixel[0] > 120,
                     };
                     let body = frame.extent(is_ink);
-                    let all = frame.extent(|pixel| pixel[3] > 3);
+                    let all = frame.extent(|pixel| pixel[3] > 0);
                     let widest = (1.25 * scale).ceil() as i32 + 1;
                     for margin in [
                         body.left - all.left,
