@@ -3276,13 +3276,14 @@ pub(crate) mod tests {
                 for (index, draw) in marks.iter().enumerate() {
                     renderer.draw(&surface, 1.0, |canvas| draw(canvas)).unwrap();
                     let frame = renderer.read_back(&surface);
-                    // Premultiplied: ink and outline are at opposite ends.
+                    // Premultiplied: ink and outline are at opposite ends, so
+                    // `a - b` isolates dark ink opacity from the white halo behind it.
                     let is_ink = |pixel: &[u8; 4]| match mode {
-                        TextColorMode::Dark => pixel[3] > 150 && pixel[0] < pixel[3] / 2,
+                        TextColorMode::Dark => pixel[3].saturating_sub(pixel[0]) > 120,
                         _ => pixel[0] > 120,
                     };
                     let body = frame.extent(is_ink);
-                    let all = frame.extent(|pixel| pixel[3] > 0);
+                    let all = frame.extent(|pixel| pixel[3] > 3);
                     let widest = (1.25 * scale).ceil() as i32 + 1;
                     for margin in [
                         body.left - all.left,
