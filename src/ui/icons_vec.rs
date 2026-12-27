@@ -105,6 +105,7 @@ impl Symbol {
     fn parts(self) -> Vec<Part> {
         use Pen::{Dim, Fill, Line};
         match self {
+            Self::Garast => vec![(Line, "M 18.88 7.18 A 8.4 8.4 0 1 0 20.39 12.29 H 12.6")],
             Self::Launcher => vec![(
                 Line,
                 "R 3.4 3.4 7.2 7.2 2.2 R 13.4 3.4 7.2 7.2 2.2 \

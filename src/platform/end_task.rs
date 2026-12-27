@@ -164,13 +164,10 @@ mod tests {
     fn every_process_of_a_program_ends_and_no_other_one() {
         let folder = tempfile::tempdir().unwrap();
         let (here, there) = (folder.path().join("app"), folder.path().join("other"));
-        let name = "rust-dock-test-victim.exe";
+        let name = "garast-test-victim.exe";
         let mut own = [start(&here, name), start(&here, name)];
         // The same name in another folder, and another name in the same one.
-        let mut others = [
-            start(&there, name),
-            start(&here, "rust-dock-test-friend.exe"),
-        ];
+        let mut others = [start(&there, name), start(&here, "garast-test-friend.exe")];
         let key = app_key(&here.join(name).to_string_lossy(), None);
         assert!(own.iter().chain(&others).all(|child| may_end(child.id())));
 

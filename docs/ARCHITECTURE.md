@@ -1,4 +1,4 @@
-# System Architecture — `rust-dock`
+# System Architecture — `Garast`
 
 **Target Stack:**
 - **Phase 1 & 2A (Shipped on `main` @ `b51c555`):** Rust (stable `x86_64-pc-windows-msvc`), `windows` (`0.62`), `windows-core` (`0.62`), `windows-future` (`0.3`), `windows-collections` (`0.3`), `windows-numerics` (`0.3`), `taffy` (`0.7`), `serde` + `serde_json` + `toml` (`0.8`), `tracing` + `tracing-subscriber`; `tempfile` for tests.
@@ -13,7 +13,7 @@
 
 ## 1. Core Architectural Choice: Pure Native Windows Composition (Zero WebView2)
 
-To sustain `< 30 MB` idle RAM on an 8 GB Intel Iris Xe laptop while achieving **Clear Liquid Glass** across the Dock, Mini Control Island, Window Previews, Modular Control Center, App Launcher, and Settings GUI, `rust-dock` lets `dwm.exe` blur the live desktop and draws only the foreground itself:
+To sustain `< 30 MB` idle RAM on an 8 GB system with integrated graphics while achieving **Clear Liquid Glass** across the Dock, Mini Control Island, Window Previews, Modular Control Center, App Launcher, and Settings GUI, `Garast` lets `dwm.exe` blur the live desktop and draws only the foreground itself:
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
@@ -158,7 +158,7 @@ Every rule below was validated empirically on Windows 11 26H2 (`windows-rs 0.62`
 - Exclude desktop (`Progman`, `WorkerW`), own HWNDs, configured exclusions, and transient shell overlays (`SHELL_CLASSES`).
 
 ### Rule 3: Crash-Safe Windows Taskbar Hiding, Crash-Safe `iMinAnimate` & Grounded Bottom Layout
-- `TaskbarGuard` hides `Shell_TrayWnd` ONLY after the detached trampoline watchdog (`rust-dock-watchdog.exe --taskbar-watchdog <dock_pid>`) signals `Ready`.
+- `TaskbarGuard` hides `Shell_TrayWnd` ONLY after the detached trampoline watchdog (`garast-watchdog.exe --taskbar-watchdog <dock_pid>`) signals `Ready`.
 - Bring `Shell_TrayWnd` back with `SW_SHOWNA`: `SW_SHOW` gives it the focus, which hides a dodging dock and takes the keyboard away from Settings.
 - Always restores `Shell_TrayWnd` on clean exit, panic hook, `WM_QUERYENDSESSION`/`WM_ENDSESSION` (re-recording `HIDDEN = true` if shutdown is cancelled), and process crash/kill (`< 60 ms`).
 - **One watchdog with two duties (`platform/watchdog.rs`, since Phase 4):** The taskbar and the animation of Windows (`Duty::Taskbar`, `Duty::Animation`). There is an event of Windows for each, so the watchdog knows what is left to do when the dock is gone, and does nothing if the dock has done it. It starts with whatever needs it first, so with `minimize_animation = true` it also runs while the taskbar is visible.
@@ -167,10 +167,10 @@ Every rule below was validated empirically on Windows 11 26H2 (`windows-rs 0.62`
   - A dock whose watchdog was ended as well leaves a `0` behind. The next one looks into the profile (`MinAnimate`), sees that the user has it on, and puts that back at its end.
   - **It is one switch for minimizing, maximizing and restoring.** Windows has no other. So while the dock animates, a window that is maximized is at its place at once.
   - After `taskkill /T /F`: the taskbar was back after `40–48 ms` (4 of 4), and `iMinAnimate` after `45–53 ms` (6 of 6).
-- **Work-area note:** `rust-dock` intentionally does NOT mutate global `SPI_SETWORKAREA` (which risks corrupting app window placement if crashed). For full-height maximized windows with zero 48px bottom gap, pair `hide_windows_taskbar = true` with Windows' native *"Automatically hide the taskbar"* setting — `rust-dock` then sits grounded at `bottom_margin_dip` (default `6.0 DIP`) from the physical screen bottom while maximized apps use the full 1920×1200 display.
+- **Work-area note:** `Garast` intentionally does NOT mutate global `SPI_SETWORKAREA` (which risks corrupting app window placement if crashed). For full-height maximized windows with zero 48px bottom gap, pair `hide_windows_taskbar = true` with Windows' native *"Automatically hide the taskbar"* setting — `Garast` then sits grounded at `bottom_margin_dip` (default `6.0 DIP`) from the physical screen bottom while maximized apps use the full 1920×1200 display.
 
 ### Rule 4: Accurate Windows 11 Running Window Tracking (`SetWinEventHook` + `DWMWA_CLOAKED`)
-- Filter `IsWindowVisible`, `GW_OWNER == 0`, `!WS_EX_TOOLWINDOW` (unless `WS_EX_APPWINDOW`), `DWMWA_CLOAKED == 0`, skipping configured executables and `rust-dock.exe` (including `SettingsWindow` if desired or keeping `SettingsWindow` clean).
+- Filter `IsWindowVisible`, `GW_OWNER == 0`, `!WS_EX_TOOLWINDOW` (unless `WS_EX_APPWINDOW`), `DWMWA_CLOAKED == 0`, skipping configured executables and `garast.exe` (including `SettingsWindow` if desired or keeping `SettingsWindow` clean).
 - `EVENT_OBJECT_LOCATIONCHANGE` subscribed strictly to the foreground thread (`follow_foreground`).
 - **Where a minimized window was (`core/genie.rs`, Phase 4):** Windows does not say it, so the dock remembers `DWMWA_EXTENDED_FRAME_BOUNDS` of each window whenever one comes to the front, was moved, or the list is read again. `GetWindowPlacement` answers for a window that was minimized before the dock started. No timer.
 - **The button that minimizes a window (Phase 4):** `EVENT_SYSTEM_CAPTURESTART` tells of every press that takes the pointer, and `EVENT_SYSTEM_CAPTUREEND` of its end. So the dock knows of a press on `—` (`DWMWA_CAPTION_BUTTON_BOUNDS`) before the window goes, without any hook for the mouse. It listens only while it plays the animation. An app that draws its own buttons elsewhere, a tap on a touchpad and a shortcut give no such warning.
@@ -216,7 +216,7 @@ Every rule below was validated empirically on Windows 11 26H2 (`windows-rs 0.62`
 ### Rule 7: Energy Saver & Power Mode (`core/energy_saver.rs`, `platform/power.rs`, `platform/power_vitals.rs`)
 - **News:** `WM_POWERBROADCAST` for the power source, the charge, the display and Energy Saver (`GUID_POWER_SAVING_STATUS`, and since 24H2 `GUID_ENERGY_SAVER_STATUS`, which is in the SDK but not in the crate `windows`), then `GetSystemPowerStatus`. No timer. Only the time that is left has no message, so it is read when the pointer reaches the battery.
 - **Energy Saver has no switch that a program may use.** But it begins as soon as the charge is not above `ESBATTTHRESHOLD` of the active power plan. The dock sets that to `100` and chooses the plan once more (`PowerSetActiveScheme`), or Windows would only look at the value later. Nobody has to be an administrator for it.
-- **The thresholds belong to the user.** Before the dock writes any, it keeps theirs in `%APPDATA%\rust-dock\energy-saver.toml`, so that they survive a crash and a restart. They come back when the user switches it off, when the PC is plugged in and does not save any more, and at the next switch if another plan is in use by then. A threshold that was changed elsewhere meanwhile stays as it is. A `100` that nobody has explained counts as the usual `20`.
+- **The thresholds belong to the user.** Before the dock writes any, it keeps theirs in `%APPDATA%\garast\energy-saver.toml`, so that they survive a crash and a restart. They come back when the user switches it off, when the PC is plugged in and does not save any more, and at the next switch if another plan is in use by then. A threshold that was changed elsewhere meanwhile stays as it is. A `100` that nobody has explained counts as the usual `20`.
 - **Off below the user's own threshold:** Windows would start it again at once, so the threshold is `0` until the PC is plugged in.
 - **While plugged in**, Windows takes both values without an error and still does not start it (build 26300). The dock waits `1.2 s` at most, puts everything back, and turns to `← Battery & Power`, which says why and links to `ms-settings:powersleep`.
 - **Power mode:** `PowerGetActualOverlayScheme` and `PowerSetActiveOverlayScheme` are in `powrprof.dll`, but in no library of the SDK. Look them up (`GetProcAddress`) and take their absence as an ordinary answer. The balanced mode is the GUID of zeros. While Energy Saver is on, the mode belongs to Windows.
@@ -226,7 +226,7 @@ Every rule below was validated empirically on Windows 11 26H2 (`windows-rs 0.62`
 - **First the marks, then the text or the picture.** One of these formats is enough, and nothing is read, kept, logged or told to the dock: `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore` (with spaces, as KeePass and others write it), `ClipboardViewerIgnore`, or `CanIncludeInClipboardHistory` with a `0`. An answer that cannot be read is no permission. If Windows cannot register these names, there is no history. A copy without a mark cannot be recognized, whatever it is. Many password managers that run as an extension of a browser cannot set one (the same goes for `Win+V` of Windows).
 - **Only in memory, unless the user pins it:** At most `25` texts with `256 KB` each and `1.9 MB` together, and one entry for the same text. Longer texts are left out, because half of one would be of no use. An entry is overwritten when it is forgotten (`PrivateText`), and each text gets all its room at once, because one that grows leaves copies of itself behind. What Windows needs to hand texts over and to draw them is out of reach.
 - **Pictures (`core/dib.rs`, since Phase 3C):** At most `5` besides the texts, with `8 MB` each and `12 MB` together, thumbnails included. The oldest one that is not pinned makes room, so there may be fewer than five. A text wins if an app copies both, because many apps add a picture of their text. They are kept as Windows has them (`CF_DIB` / `CF_DIBV5`, the form that the app itself has written), with one exception: a picture above `8 MB` whose alpha channel is not used is kept with `24` bits, or a screenshot of the whole screen (`9.2 MB`) would never fit. Another app has written the header, so every number in it is checked before anything is read. Their memory is overwritten as well.
-- **What is pinned stays (Phase 3D, `platform/clipboard_store.rs`):** Texts and notes are in `%APPDATA%\rust-dock\clipboard_pins.json`, and each picture is a PNG in the folder `clipboard_pins` beside it. Nothing else of the clipboard ever gets to the disk (`nothing_without_a_pin_is_ever_written_down`) or into the log.
+- **What is pinned stays (Phase 3D, `platform/clipboard_store.rs`):** Texts and notes are in `%APPDATA%\garast\clipboard_pins.json`, and each picture is a PNG in the folder `clipboard_pins` beside it. Nothing else of the clipboard ever gets to the disk (`nothing_without_a_pin_is_ever_written_down`) or into the log.
   - **Only the Windows account of the user can read it (`platform/sealed.rs`, Phase 4).** The list and every picture are sealed with `CryptProtectData` (DPAPI, scope of the user, no window of Windows) and begin with `RDCP1\0`. A copy on another PC or for another account is noise. It is no protection against programs that run as the same user: Windows opens it for them as well. So the settings still say what stays, and nothing gets there without a click on the pin or on `Save`.
   - **Pins of Phase 3D are taken over.** A list that begins with `{` is read as it is, and all of it is sealed at once, at the first start: the pictures first and the list last. If the PC stops in between, the next start goes on, because the list is still plain. There is no way back: a dock of Phase 3D cannot read a sealed list and shows no pins. It leaves the file alone until something is pinned, and copies it to `clipboard_pins.json.corrupt` first. Every buffer with plain text is overwritten after it was sealed or read (`wipe`).
   - **Limits of their own:** `100` texts with `1.9 MB`, and `20` pictures with `24 MB` before they become PNG. They take no room from the history, and nothing pushes them out. When it is full, the pin says so on the pill of the OSD and nothing is lost.
@@ -246,7 +246,7 @@ Every rule below was validated empirically on Windows 11 26H2 (`windows-rs 0.62`
 
 ### Rule 9: What `End task` May End (`core/end_task.rs`, `platform/end_task.rs`)
 - **No `taskkill.exe` and no console:** `CreateToolhelp32Snapshot` → `QueryFullProcessImageNameW` and `GetPackageFamilyName` → `OpenProcess(PROCESS_TERMINATE)` → `TerminateProcess`, on a thread of its own. An app goes with all processes of the same program or package, also those without a window. Those that have started others come first, and it looks up to three times, because some apps have a second process that starts the first one again.
-- **Never:** `explorer.exe`, `ApplicationFrameHost.exe`, `rust-dock.exe` and its watchdog, configured exclusions, `dwm.exe`, `csrss.exe`, `winlogon.exe`, `svchost.exe`, `lsass.exe`, `smss.exe`, `services.exe`, and 25 more that Windows or all apps need (`PROTECTED`). Such an app has no `End task` in its menu at all.
+- **Never:** `explorer.exe`, `ApplicationFrameHost.exe`, `garast.exe` and its watchdog, configured exclusions, `dwm.exe`, `csrss.exe`, `winlogon.exe`, `svchost.exe`, `lsass.exe`, `smss.exe`, `services.exe`, and 25 more that Windows or all apps need (`PROTECTED`). Such an app has no `End task` in its menu at all.
 - **Asked twice:** `plan` decides when the menu opens, and `is_wanted` again for each process right before it is ended, with the process already open, so that its number cannot have gone to another one meanwhile. The second answer counts, whatever the first one was.
 - **An app of the Store in `ApplicationFrameHost.exe`:** Its own package is ended, never the frame, which belongs to all of these apps. In the package of Windows itself (`MicrosoftWindows.Client.*`, with the search and the keyboard on the screen), only the one process goes.
 - **A web app that a browser shows (`Process::is_host`):** Its window is only asked to close (`WM_CLOSE`), because the process behind it is the whole browser. Edge can carry the package of a Store app that has started it, and still is the browser of the user, so `is_wanted` leaves out browsers when it looks for a package.
@@ -271,21 +271,31 @@ Every rule below was validated empirically on Windows 11 26H2 (`windows-rs 0.62`
 ## 3. Target Directory & Module Layout
 
 ```text
-D:\rust-dock\
+garast\
 ├── Cargo.toml
+├── Cargo.lock
 ├── README.md
-├── PRD.md
-├── ARCHITECTURE.md
-├── DESIGN_SYSTEM.md
-├── IMPLEMENTATION_PLAN.md
+├── LICENSE
+├── SECURITY.md
+├── CONTRIBUTING.md
+├── CHANGELOG.md
+├── .github/workflows/ci.yml
+├── build.rs
+├── assets/                             # SVG, multi-size ICO and resource script
+├── examples/generate_icon.rs
+├── docs/
+│   ├── PRD.md
+│   ├── ARCHITECTURE.md
+│   ├── DESIGN_SYSTEM.md
+│   └── IMPLEMENTATION_PLAN.md
 ├── AGENTS.md
 ├── tests/
 │   └── watchdog.rs                     # Integration test for detached trampoline + watchdog
 └── src/
     ├── lib.rs                          # Exports testable modules
     ├── main.rs                         # Entrypoint, watchdog modes, LIFO wiring, GetMessageW loop
-    ├── config.rs                       # %APPDATA%\rust-dock\config.toml (live-editable + atomic save)
-    ├── dock_store.rs                   # %APPDATA%\rust-dock\dock.json (atomic pinned apps store)
+    ├── config.rs                       # %APPDATA%\garast\config.toml (live-editable + atomic save)
+    ├── dock_store.rs                   # %APPDATA%\garast\dock.json (atomic pinned apps store)
     ├── core/
     │   ├── mod.rs
     │   ├── geometry.rs                 # RectF (DIPs) & RectPx (pixels)
@@ -383,6 +393,7 @@ D:\rust-dock\
         ├── screen.rs                   # (Phase 3B) Copies of small parts of the screen
         ├── backdrop.rs                 # (Phase 3B) Worker that measures the light around the glass
         ├── pixel_probe.rs              # (Phase 3B) Worker that reads the pixels around the pointer
+        ├── brand_icon.rs               # Shared prism and capsule rasterizer
         ├── tray.rs                     # Shell_NotifyIconW menu + HKCU\...\Run autostart
         ├── system_controls.rs          # Core Audio, WMI Brightness, WinRT Radio, Power, Keep Awake
         ├── wifi_scan.rs                # (Phase 3A) Native Wlanapi on-demand Wi-Fi list/connect/join/disconnect
@@ -434,6 +445,16 @@ Alt-drag records the original module centers. `ui/dock_motion.rs` keeps those th
 
 `App::sync_animation` combines `smooth_animations`, `SPI_GETCLIENTAREAANIMATION` and Energy Saver. `HoverCapsule` tracks four rectangle components and opacity. The pointer reflection uses the existing Direct2D target. Reconciliation keeps motion by app key, retaining departing icon geometry only during reflow. The slide value also drives the dock and wave composition roots. No new periodic animation worker is required.
 
-A popover owns its root transform, reveal and shadow geometry. The horizontal pivot comes from the invocation point, clamped to the bottom edge. A reveal alone can change composition properties without repainting the foreground. Ordinary dismissal returns focus before reversing the reveal. Switching views or exiting may tear down immediately. A preview changing apps uses the larger dimensions as a temporary envelope. Its live thumbnail handles survive only as long as their side of the crossfade.
+A popover owns its root transform, reveal and shadow geometry. The horizontal pivot follows the resolved panel anchor, clamped to the bottom edge. A reveal alone can change composition properties without repainting the foreground. Ordinary dismissal returns focus before reversing the reveal. Switching views or exiting may tear down immediately. A preview changing apps uses the larger dimensions as a temporary envelope. Its live thumbnail handles survive only as long as their side of the crossfade.
 
 Overview uses one temporary surface covering the monitor below the clearance. Origins are intersected with monitor bounds and converted from physical screen pixels to stage DIPs. Minimized windows start at the dock or a bottom-center fallback. Flights are keyed by window ID, so a filter changes destinations without changing identities. The pane limits the input region once cards settle. The selected card returns before activation. Close releases all DWM registrations and the stage.
+
+## Phase 7 · Garast startup and placement
+
+`ui::dock_layout::popover_anchor` resolves the primary monitor midpoint, module center or app center in DIPs. `App::popover_place` passes the same result to placement and the composition pivot. The screen and top clearance still bound the final window. See the [placement matrix](PRD.md#phase-7--garast-100).
+
+The watchdog takes its own entry point before profile work. The main process takes the instance mutex and calls `config::migrate_legacy` before loading configuration or pins. An existing `config.toml`, `dock.toml` or `dock.json` stops import, except when a pending marker indicates an interrupted merge. A staging directory holds complete copies of the settings, app pins, encrypted clipboard list and pictures, and Energy Saver thresholds. A fresh destination is published by directory rename. An existing directory keeps its files. Missing pictures can be added to an incomplete folder, but an existing clipboard index keeps its entire pin set. A completion marker prevents repeat imports of a clipboard-only profile. The original folder remains a backup. Import errors stop startup before defaults can replace a partial import.
+
+`platform::tray` checks for an absent Garast Run value and an exact previous executable path. Registration quotes the current executable and deletes the old value only after the write succeeds. No service or elevation is involved.
+
+`platform::brand_icon` supersamples the mark into premultiplied BGRA. The WIC example exports seven straight-alpha PNGs inside one ICO. `build.rs` compiles the ICO and VERSIONINFO into a resource linked only to the application binary. The release profile uses `opt-level = "z"` for Garast and `"s"` for dependencies. Settings borrows two icons until window destruction. Only the application's own regular Settings window passes the overlay exclusion for the running list.

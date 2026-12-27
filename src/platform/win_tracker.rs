@@ -92,6 +92,11 @@ pub fn is_dock_window(traits: &WindowTraits, excluded: &[String]) -> bool {
     ];
     let helper_style = traits.ex_style & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0
         && traits.ex_style & WS_EX_APPWINDOW.0 == 0;
+    // Only the regular Settings window participates in the shell. All
+    // transient overlay and helper windows stay out of the running list.
+    let settings = traits.own_process
+        && traits.class == "GarastOverlay"
+        && traits.ex_style & WS_EX_APPWINDOW.0 != 0;
     traits.visible
         && !traits.owned
         && !traits.cloaked
@@ -99,9 +104,9 @@ pub fn is_dock_window(traits: &WindowTraits, excluded: &[String]) -> bool {
         && !helper_style
         && traits.width > 0
         && traits.height > 0
-        && !traits.own_process
         && !crate::config::excluded(excluded, &traits.exe_name)
-        && traits.exe_name != "rust-dock.exe"
+        && (settings || (!traits.own_process && traits.exe_name != "garast.exe"))
+        && traits.exe_name != "garast-watchdog.exe"
         && !SHELL_CLASSES.contains(&traits.class.as_str())
 }
 
@@ -1064,7 +1069,7 @@ mod tests {
         }
         assert!(!is_missing(&ERROR_CANCELLED.into()));
         let nothing = Start {
-            file: "rust-dock-test-no-such-program.exe",
+            file: "garast-test-no-such-program.exe",
             is_quiet: true,
             ..Start::default()
         };
@@ -1124,6 +1129,16 @@ mod tests {
         assert_eq!(let_go(), WIN_EVENT_LET_GO);
         assert_eq!(let_go(), 0, "only once");
         TARGET.set(0);
+    }
+
+    #[test]
+    fn brand_icon_only_settings_can_represent_our_process_on_the_dock() {
+        let mut settings = window("GarastOverlay", "garast.exe");
+        settings.ex_style = WS_EX_APPWINDOW.0;
+        settings.own_process = true;
+        assert!(is_dock_window(&settings, &[]));
+        settings.ex_style = WS_EX_TOOLWINDOW.0;
+        assert!(!is_dock_window(&settings, &[]));
     }
 
     #[test]
@@ -1205,7 +1220,7 @@ mod tests {
                     ..app.clone()
                 },
             ),
-            ("dock", window("App", "rust-dock.exe")),
+            ("dock", window("App", "garast.exe")),
             ("desktop", window("Progman", "explorer.exe")),
             ("worker", window("WorkerW", "explorer.exe")),
             ("taskbar", window("Shell_TrayWnd", "explorer.exe")),

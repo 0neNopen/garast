@@ -1,4 +1,4 @@
-//! Human-edited settings in `%APPDATA%\rust-dock\config.toml`.
+//! Human-edited settings in `%APPDATA%\garast\config.toml`.
 //!
 //! The file belongs to the user. It is never rewritten as a whole: a corrupted
 //! file is left untouched and the defaults are used, and the settings window edits
@@ -10,9 +10,120 @@ use std::path::{Path, PathBuf};
 
 use crate::ui::theme;
 
-pub const DATA_DIR_NAME: &str = "rust-dock";
+pub const DATA_DIR_NAME: &str = "garast";
+const LEGACY_DATA_DIR_NAME: &str = "rust-dock";
 
-const TEMPLATE: &str = r##"# rust-dock settings. Use "Reload Config" in the tray menu after editing.
+/// Import a profile once, before opening any stores. Copy encrypted bytes verbatim.
+/// Publish only complete files, with the profile markers last so a failed import
+/// can be retried without replacing any files the user has already created.
+pub fn migrate_legacy(root: &Path) -> io::Result<()> {
+    const DONE: &str = ".profile-imported";
+    const PROFILE: [&str; 3] = ["dock.json", "dock.toml", "config.toml"];
+    let dest = root.join(DATA_DIR_NAME);
+    if dest.try_exists()? && is_redirected(&dest)? {
+        return Ok(());
+    }
+    let pending = dest.join(".profile-importing");
+    if dest.join(DONE).try_exists()? {
+        return Ok(());
+    }
+    if !pending.try_exists()? {
+        for name in PROFILE {
+            if dest.join(name).try_exists()? {
+                return Ok(());
+            }
+        }
+    }
+    let source = root.join(LEGACY_DATA_DIR_NAME);
+    if !source.try_exists()? || is_redirected(&source)? || !source.is_dir() {
+        return Ok(());
+    }
+
+    let staging = root.join(format!(".garast-import-{}", std::process::id()));
+    fs::create_dir(&staging)?;
+    let result = (|| {
+        let entries = [
+            "clipboard_pins",
+            "clipboard_pins.json",
+            "energy-saver.toml",
+            PROFILE[0],
+            PROFILE[1],
+            PROFILE[2],
+        ];
+        // An existing clipboard index owns its pictures. Never mix two pin sets.
+        let keep_pins = dest.join("clipboard_pins.json").try_exists()?;
+        for name in entries {
+            let pictures = name == "clipboard_pins";
+            if (pictures && keep_pins) || (!pictures && dest.join(name).try_exists()?) {
+                continue;
+            }
+            let from = source.join(name);
+            if from.try_exists()? {
+                stage_state(&from, &staging.join(name), pictures)?;
+            }
+        }
+        fs::write(staging.join(DONE), [])?;
+        if !dest.try_exists()? {
+            return fs::rename(&staging, &dest);
+        }
+        // Resume an interrupted merge even if one profile marker was published.
+        if !pending.try_exists()? {
+            File::create_new(&pending)?;
+        }
+        for name in entries.into_iter().chain([DONE]) {
+            let staged = staging.join(name);
+            if staged.try_exists()? {
+                publish_state(&staged, &dest.join(name))?;
+            }
+        }
+        fs::remove_file(pending)
+    })();
+    // The only disposable tree is the fresh staging directory we just created.
+    let _ = fs::remove_dir_all(staging);
+    result
+}
+
+fn publish_state(from: &Path, to: &Path) -> io::Result<()> {
+    if !to.try_exists()? {
+        return fs::rename(from, to);
+    }
+    if from.is_dir() && !is_redirected(to)? && to.is_dir() {
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            publish_state(&entry.path(), &to.join(entry.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+fn is_redirected(path: &Path) -> io::Result<bool> {
+    use std::os::windows::fs::MetadataExt;
+    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+    // Reparse points include junctions, which can leave the profile or cycle.
+    Ok(fs::symlink_metadata(path)?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0)
+}
+
+fn stage_state(from: &Path, to: &Path, recursive: bool) -> io::Result<()> {
+    if is_redirected(from)?
+        || from
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("log") || e.eq_ignore_ascii_case("exe"))
+    {
+        return Ok(());
+    }
+    if from.is_file() {
+        fs::copy(from, to)?;
+    } else if recursive && from.is_dir() {
+        fs::create_dir(to)?;
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            stage_state(&entry.path(), &to.join(entry.file_name()), true)?;
+        }
+    }
+    Ok(())
+}
+
+const TEMPLATE: &str = r##"# Garast settings. Use "Reload Config" in the tray menu after editing.
 
 # Overall dock size, 0.70 to 1.40.
 scale = 0.88
@@ -55,7 +166,7 @@ adaptive_auto_contrast = true
 # saves the battery.
 dock_audio_wave = false
 
-# The launcher symbol at the left end of the dock.
+# Show the launcher symbol at its position in dock_layout.
 enable_launcher = true
 
 # Hotkeys that work in every app, "" for none: the launcher, the power menu, like
@@ -98,10 +209,11 @@ launcher_web_search = "google"
 # Documents, and one level below. It looks at them only when it opens.
 launcher_search_files = true
 
-# The island on the right side: "attached" to the dock behind a divider, or
-# "detached" as its own pill. It holds up to four buttons: the hidden tray icons, the
-# Control Center with Wi-Fi and volume, the battery, and the clock with the calendar.
+# In the default layout, "attached" keeps status controls behind a divider.
+# Choose "detached" to put them in a separate pill.
 control_pill_style = "attached"
+# Control Center and Calendar can also "follow" their dock button.
+panel_alignment = "centered"
 # Use "gap" between floating pills, "divider" for a line within a pill.
 dock_layout = ["launcher", "divider", "apps", "divider", "tray", "divider", "controls", "divider", "net_speed", "divider", "battery", "divider", "clock"]
 smooth_animations = true
@@ -135,10 +247,10 @@ control_center_media = false
 # that Windows shows.
 show_hardware_osd = true
 
-# Hides the Windows taskbar while rust-dock runs. A watchdog restores it.
+# Hides the Windows taskbar while Garast runs. A watchdog restores it.
 hide_windows_taskbar = false
 
-# Writes rust-dock.log next to this file.
+# Writes garast.log next to this file.
 debug_log = false
 "##;
 
@@ -254,6 +366,19 @@ impl WebSearch {
     }
 }
 
+/// Horizontal alignment of Control Center and Calendar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PanelAlignment {
+    #[default]
+    Centered,
+    Follow,
+}
+
+impl Choice for PanelAlignment {
+    const NAMES: &'static [(&'static str, Self)] =
+        &[("centered", Self::Centered), ("follow", Self::Follow)];
+}
+
 /// Where the Mini Control & Status Island is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ControlPillStyle {
@@ -345,6 +470,7 @@ pub struct Config {
     pub replace_alt_tab: bool,
     pub dock_layout: Vec<crate::core::dock_layout_config::DockModuleToken>,
     pub smooth_animations: bool,
+    pub panel_alignment: PanelAlignment,
     pub control_pill_style: ControlPillStyle,
     pub show_tray_button: bool,
     pub enable_control_center: bool,
@@ -395,6 +521,7 @@ impl Default for Config {
             replace_alt_tab: false,
             dock_layout: crate::core::dock_layout_config::DEFAULT.to_vec(),
             smooth_animations: true,
+            panel_alignment: PanelAlignment::default(),
             control_pill_style: ControlPillStyle::default(),
             show_tray_button: true,
             enable_control_center: true,
@@ -525,6 +652,7 @@ impl Config {
             replace_alt_tab: flag("replace_alt_tab", defaults.replace_alt_tab),
             dock_layout,
             smooth_animations: flag("smooth_animations", true),
+            panel_alignment: choice(string("panel_alignment"), defaults.panel_alignment),
             control_pill_style,
             show_tray_button: flag("show_tray_button", defaults.show_tray_button),
             enable_control_center: flag("enable_control_center", defaults.enable_control_center),
@@ -611,6 +739,7 @@ impl Config {
                 .to_string(),
             ),
             ("smooth_animations", flag(self.smooth_animations)),
+            ("panel_alignment", text(self.panel_alignment.as_str())),
             ("control_pill_style", text(self.control_pill_style.as_str())),
             ("show_tray_button", flag(self.show_tray_button)),
             ("enable_control_center", flag(self.enable_control_center)),
@@ -839,6 +968,7 @@ intercept_win_key = true
 replace_alt_tab = true
 minimize_animation = false
 control_pill_style = "detached"
+panel_alignment = "follow"
 dock_layout = ["clock","gap","apps"]
 smooth_animations = false
 show_tray_button = false
@@ -891,6 +1021,7 @@ debug_log = true
                 ["clock", "gap", "apps"].into_iter(),
             ),
             smooth_animations: false,
+            panel_alignment: PanelAlignment::Follow,
             control_pill_style: ControlPillStyle::Detached,
             show_tray_button: false,
             enable_control_center: false,
@@ -967,7 +1098,7 @@ debug_log = true
     /// The file that Phase 1 created, with a key that has no use any more.
     #[test]
     fn a_phase_1_file_keeps_its_values_and_gets_the_new_defaults() {
-        let phase_1 = r#"# rust-dock settings. Use "Reload Config" in the tray menu after editing.
+        let phase_1 = r#"# Garast settings. Use "Reload Config" in the tray menu after editing.
 scale = 1.1
 visibility_mode = "always_visible"
 magnification_enabled = true
@@ -1087,6 +1218,7 @@ calendar_clock_style = "sundial"
         check::<VisibilityMode>(3);
         check::<TextColorMode>(3);
         check::<ControlPillStyle>(2);
+        check::<PanelAlignment>(2);
         check::<WebSearch>(4);
         check::<ClockStyle>(3);
     }
@@ -1265,5 +1397,170 @@ calendar_clock_style = "sundial"
         fs::write(&path, "scale = 1.3").unwrap();
         ensure_exists(&path).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "scale = 1.3");
+    }
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+
+    #[test]
+    fn migration_copies_only_state_and_keeps_encrypted_bytes_and_backup() {
+        let temp = tempfile::tempdir().unwrap();
+        let old = temp.path().join(LEGACY_DATA_DIR_NAME);
+        let dest = temp.path().join(DATA_DIR_NAME);
+        fs::create_dir_all(old.join("clipboard_pins/sub")).unwrap();
+        let files = [
+            "config.toml",
+            "dock.toml",
+            "dock.json",
+            "energy-saver.toml",
+            "clipboard_pins.json",
+            "clipboard_pins/sub/1.png",
+        ];
+        for name in files {
+            fs::write(old.join(name), [0, 255, 8, 47]).unwrap();
+        }
+        let custom = "dock_layout=['clock','gap','apps']\n# keep this\n";
+        fs::write(old.join("config.toml"), custom).unwrap();
+        for name in [
+            "rust-dock-watchdog.exe",
+            "rust-dock.log",
+            "other.log",
+            "clipboard_pins/sub/trace.LOG",
+            "clipboard_pins/test.exe",
+            "other.toml",
+        ] {
+            fs::write(old.join(name), "ignored").unwrap();
+        }
+        migrate_legacy(temp.path()).unwrap();
+        for name in files {
+            assert_eq!(
+                fs::read(old.join(name)).unwrap(),
+                fs::read(dest.join(name)).unwrap()
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(dest.join("config.toml")).unwrap(),
+            custom
+        );
+        assert_eq!(
+            Config::load(&dest.join("config.toml")).dock_layout[0],
+            crate::core::dock_layout_config::DockModuleToken::Clock
+        );
+        for name in [
+            "rust-dock-watchdog.exe",
+            "rust-dock.log",
+            "other.log",
+            "clipboard_pins/sub/trace.LOG",
+            "clipboard_pins/test.exe",
+            "other.toml",
+        ] {
+            assert!(old.join(name).exists());
+            assert!(!dest.join(name).exists());
+        }
+        fs::write(dest.join("config.toml"), "new").unwrap();
+        fs::remove_file(dest.join("clipboard_pins.json")).unwrap();
+        migrate_legacy(temp.path()).unwrap();
+        assert_eq!(fs::read_to_string(dest.join("config.toml")).unwrap(), "new");
+        assert!(!dest.join("clipboard_pins.json").exists());
+    }
+
+    #[test]
+    fn migration_never_replaces_existing_profiles_or_resurrects_deleted_pins() {
+        for marker in ["config.toml", "dock.toml", "dock.json"] {
+            let root = tempfile::tempdir().unwrap();
+            migrate_legacy(root.path()).unwrap();
+            let dest = root.path().join(DATA_DIR_NAME);
+            let old = root.path().join(LEGACY_DATA_DIR_NAME);
+            assert!(!dest.exists());
+            fs::create_dir(&old).unwrap();
+            fs::create_dir(&dest).unwrap();
+            fs::write(dest.join(marker), "existing").unwrap();
+            fs::write(old.join(marker), "old").unwrap();
+            fs::write(old.join("clipboard_pins.json"), "old").unwrap();
+            migrate_legacy(root.path()).unwrap();
+            assert_eq!(fs::read_to_string(dest.join(marker)).unwrap(), "existing");
+            assert!(!dest.join("clipboard_pins.json").exists());
+        }
+        let root = tempfile::tempdir().unwrap();
+        let dest = root.path().join(DATA_DIR_NAME);
+        let old = root.path().join(LEGACY_DATA_DIR_NAME);
+        fs::create_dir(&old).unwrap();
+        fs::create_dir(&dest).unwrap();
+        fs::write(dest.join("energy-saver.toml"), "new").unwrap();
+        fs::write(old.join("energy-saver.toml"), "old").unwrap();
+        fs::write(old.join("clipboard_pins.json"), [1, 2]).unwrap();
+        migrate_legacy(root.path()).unwrap();
+        assert_eq!(
+            fs::read_to_string(dest.join("energy-saver.toml")).unwrap(),
+            "new"
+        );
+        fs::remove_file(dest.join("clipboard_pins.json")).unwrap();
+        migrate_legacy(root.path()).unwrap();
+        assert!(!dest.join("clipboard_pins.json").exists());
+    }
+
+    #[test]
+    fn migration_merges_an_incomplete_picture_folder_without_overwriting_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join(LEGACY_DATA_DIR_NAME);
+        let dest = temp.path().join(DATA_DIR_NAME);
+        for folder in [&source, &dest] {
+            fs::create_dir_all(folder.join("clipboard_pins/sub")).unwrap();
+        }
+        fs::write(source.join("clipboard_pins.json"), "encrypted list").unwrap();
+        fs::write(source.join("clipboard_pins/sub/image.png"), [42, 0, 255]).unwrap();
+        fs::write(source.join("clipboard_pins/current.png"), "backup").unwrap();
+        fs::write(dest.join("clipboard_pins/current.png"), "latest").unwrap();
+        migrate_legacy(temp.path()).unwrap();
+        assert_eq!(
+            fs::read(dest.join("clipboard_pins/sub/image.png")).unwrap(),
+            [42, 0, 255]
+        );
+        assert_eq!(
+            fs::read(dest.join("clipboard_pins/current.png")).unwrap(),
+            b"latest"
+        );
+    }
+
+    #[test]
+    fn migration_resumes_an_interrupted_merge_but_preserves_new_pins() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join(LEGACY_DATA_DIR_NAME);
+        let dest = temp.path().join(DATA_DIR_NAME);
+        fs::create_dir_all(source.join("clipboard_pins")).unwrap();
+        fs::create_dir(&dest).unwrap();
+        fs::write(dest.join(".profile-importing"), []).unwrap();
+        fs::write(dest.join("dock.json"), "current").unwrap();
+        fs::write(source.join("dock.json"), "previous").unwrap();
+        fs::write(source.join("config.toml"), "scale = 1.15").unwrap();
+        fs::write(dest.join("clipboard_pins.json"), "new").unwrap();
+        fs::write(source.join("clipboard_pins.json"), "old").unwrap();
+        fs::write(source.join("clipboard_pins/3.png"), [3]).unwrap();
+        migrate_legacy(temp.path()).unwrap();
+        assert!(!dest.join(".profile-importing").exists());
+        assert_eq!(fs::read(dest.join("dock.json")).unwrap(), b"current");
+        assert_eq!(fs::read(dest.join("config.toml")).unwrap(), b"scale = 1.15");
+        assert_eq!(fs::read(dest.join("clipboard_pins.json")).unwrap(), b"new");
+        assert!(!dest.join("clipboard_pins/3.png").exists());
+    }
+
+    #[test]
+    fn migration_brand_does_not_leak_into_the_product() {
+        for name in [LEGACY_DATA_DIR_NAME, "rust_dock", "RustDock"] {
+            for source in [
+                TEMPLATE,
+                include_str!("core/settings_state.rs"),
+                include_str!("ui/settings_window.rs"),
+                include_str!("core/end_task.rs"),
+            ] {
+                assert!(!source
+                    .to_ascii_lowercase()
+                    .contains(&name.to_ascii_lowercase()));
+            }
+        }
+        assert_eq!(DATA_DIR_NAME, "garast");
+        assert!(crate::core::end_task::is_protected("garast-watchdog.exe"));
     }
 }

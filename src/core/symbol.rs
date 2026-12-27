@@ -2,6 +2,7 @@
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Symbol {
+    Garast,
     Launcher,
     /// Signal strength from 0 to 3.
     Wifi(u8),

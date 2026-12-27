@@ -48,7 +48,7 @@ impl Loan {
     pub fn to_text(&self) -> String {
         let Self { plan, own, set } = self;
         format!(
-            "# Energy Saver was switched in rust-dock. These are your own thresholds, which\n\
+            "# Energy Saver was switched in Garast. These are your own thresholds, which\n\
              # come back when it is switched off.\n\
              plan = \"{plan}\"\n\
              own_ac = {}\nown_dc = {}\nset_ac = {}\nset_dc = {}\n",

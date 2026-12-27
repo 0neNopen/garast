@@ -6,6 +6,7 @@ pub mod audio_mixer;
 pub mod audio_wave;
 pub mod backdrop;
 pub mod bluetooth_devices;
+pub mod brand_icon;
 pub mod clipboard;
 pub mod clipboard_history;
 pub mod clipboard_store;

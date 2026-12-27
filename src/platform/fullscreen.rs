@@ -304,7 +304,7 @@ mod tests {
             Transient
         );
         assert_eq!(
-            classify_foreground("Any", "rust-dock.exe", true, &[]),
+            classify_foreground("Any", "garast.exe", true, &[]),
             Transient
         );
         assert_eq!(kind("CabinetWClass", "explorer.exe"), App);

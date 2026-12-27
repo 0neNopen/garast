@@ -8,8 +8,8 @@ use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM
 use windows::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Registry::{
-    RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD,
-    RRF_RT_REG_SZ,
+    RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_ANY,
+    RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
 use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows::Win32::UI::Shell::{
@@ -31,11 +31,14 @@ use super::wide;
 use super::window::EventQueue;
 use crate::config::VisibilityMode;
 use crate::core::events::{AppEvent, TrayCommand};
+use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
 
 const WM_TRAY: u32 = WM_APP + 3;
 const TRAY_ICON_ID: u32 = 1;
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const RUN_VALUE: PCWSTR = w!("RustDock");
+const RUN_VALUE: PCWSTR = w!("Garast");
+const LEGACY_RUN_VALUE: PCWSTR = w!("RustDock");
+const LEGACY_EXE: &str = "rust-dock.exe";
 
 /// In menu ID order, starting at 1.
 const COMMANDS: [TrayCommand; 10] = [
@@ -85,12 +88,99 @@ pub fn autostart_enabled() -> bool {
     .is_ok()
 }
 
-pub fn set_autostart(enabled: bool) -> Result<()> {
-    // SAFETY: the value buffer is NUL-terminated and its size is in bytes.
+fn should_migrate(current_exists: bool, old: Option<&str>) -> bool {
+    if current_exists {
+        return false;
+    }
+    let Some(raw) = old.map(str::trim) else {
+        return false;
+    };
+    // The previous writer quoted paths containing spaces. Never reinterpret
+    // another program's argument as the executable to be migrated.
+    if !raw.starts_with('"') && raw.contains(char::is_whitespace) {
+        return false;
+    }
+    let path = raw
+        .strip_prefix('"')
+        .and_then(|p| p.strip_suffix('"'))
+        .unwrap_or(raw);
+    if path.contains(['"', '\0']) {
+        return false;
+    }
+    let path = std::path::Path::new(path);
+    path.is_absolute()
+        && path
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(LEGACY_EXE))
+}
+
+/// Only a missing destination is permission to import. A different value type
+/// or an unreadable destination must never be mistaken for an empty slot.
+pub fn migrate_autostart() -> Result<()> {
+    // SAFETY: read-only queries with a bounded UTF-16 buffer, size in bytes.
     unsafe {
-        if enabled {
-            let exe = std::env::current_exe()?;
-            let value = wide(&autostart_command(&exe.to_string_lossy()));
+        let current = RegGetValueW(
+            HKEY_CURRENT_USER,
+            RUN_KEY,
+            RUN_VALUE,
+            RRF_RT_ANY,
+            None,
+            None,
+            None,
+        );
+        if current != ERROR_FILE_NOT_FOUND {
+            return current.ok();
+        }
+        let mut buffer = vec![0u16; 32768];
+        let mut bytes = (buffer.len() * 2) as u32;
+        let previous = RegGetValueW(
+            HKEY_CURRENT_USER,
+            RUN_KEY,
+            LEGACY_RUN_VALUE,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buffer.as_mut_ptr().cast()),
+            Some(&mut bytes),
+        );
+        if previous == ERROR_FILE_NOT_FOUND {
+            return Ok(());
+        }
+        previous.ok()?;
+        let value = String::from_utf16(&buffer[..bytes as usize / 2]).ok();
+        if should_migrate(false, value.as_deref().map(|s| s.trim_end_matches('\0'))) {
+            set_autostart(true)?;
+        }
+        Ok(())
+    }
+}
+
+fn replace_run_value<E>(
+    write: impl FnOnce() -> std::result::Result<(), E>,
+    remove: impl FnOnce() -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
+    write()?;
+    remove()
+}
+
+fn remove_run_value(name: PCWSTR) -> Result<()> {
+    // SAFETY: both names are static NUL-terminated strings.
+    let status = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, name) };
+    if status == ERROR_FILE_NOT_FOUND {
+        Ok(())
+    } else {
+        status.ok()
+    }
+}
+
+pub fn set_autostart(enabled: bool) -> Result<()> {
+    if !enabled {
+        return remove_run_value(RUN_VALUE);
+    }
+    let exe = std::env::current_exe()?;
+    let value = wide(&autostart_command(&exe.to_string_lossy()));
+    // SAFETY: the value buffer is NUL-terminated and its size is in bytes.
+    replace_run_value(
+        || unsafe {
             RegSetKeyValueW(
                 HKEY_CURRENT_USER,
                 RUN_KEY,
@@ -100,46 +190,12 @@ pub fn set_autostart(enabled: bool) -> Result<()> {
                 (value.len() * 2) as u32,
             )
             .ok()
-        } else {
-            RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE).ok()
-        }
-    }
+        },
+        || remove_run_value(LEGACY_RUN_VALUE),
+    )
 }
 
-/// White-on-transparent tray glyph: three icons on a dock. Premultiplied BGRA.
-/// It turns black for light taskbars.
-pub fn tray_glyph(size: u32, light_taskbar: bool) -> Vec<u8> {
-    // Rounded rectangles in a 16 x 16 grid: x, y, width, height, radius.
-    const SHAPES: [[f32; 5]; 4] = [
-        [1.0, 10.5, 14.0, 3.5, 1.75],
-        [2.0, 5.0, 3.2, 3.8, 0.9],
-        [6.4, 3.0, 3.2, 5.8, 0.9],
-        [10.8, 5.0, 3.2, 3.8, 0.9],
-    ];
-    let unit = 16.0 / size as f32;
-    let coverage = |x: f32, y: f32| {
-        SHAPES
-            .iter()
-            .map(|[left, top, w, h, radius]| {
-                // Signed distance to a rounded rectangle.
-                let dx = (x - left - w / 2.0).abs() - (w / 2.0 - radius);
-                let dy = (y - top - h / 2.0).abs() - (h / 2.0 - radius);
-                let outside = dx.max(0.0).hypot(dy.max(0.0));
-                let distance = outside + dx.max(dy).min(0.0) - radius;
-                (0.5 - distance / unit).clamp(0.0, 1.0)
-            })
-            .fold(0.0, f32::max)
-    };
-    (0..size * size)
-        .flat_map(|i| {
-            let x = ((i % size) as f32 + 0.5) * unit;
-            let y = ((i / size) as f32 + 0.5) * unit;
-            let alpha = (coverage(x, y) * 255.0).round() as u8;
-            let color = if light_taskbar { 0 } else { alpha };
-            [color, color, color, alpha]
-        })
-        .collect()
-}
+pub use super::brand_icon::tray_glyph;
 
 fn uses_light_taskbar() -> bool {
     let mut value = 0u32;
@@ -160,24 +216,37 @@ fn uses_light_taskbar() -> bool {
 }
 
 /// The icon of an ordinary window, for Alt+Tab and the taskbar.
-pub struct WindowIcon(HICON);
+pub struct WindowIcon {
+    _small: OwnedIcon,
+    _big: OwnedIcon,
+}
+
+struct OwnedIcon(HICON);
 
 impl WindowIcon {
     /// Shows the icon of the dock for `window`, for as long as this exists.
     pub fn set(window: HWND, dpi: u32) -> Result<Self> {
-        // SAFETY: plain call.
-        let size = unsafe { GetSystemMetricsForDpi(SM_CXICON, dpi) };
-        let icon = create_icon(size)?;
-        for kind in [ICON_SMALL, ICON_BIG] {
+        let make = |metric| {
+            // SAFETY: plain metric query.
+            let size = unsafe { GetSystemMetricsForDpi(metric, dpi) }.max(16);
+            create_icon(size, super::brand_icon::render(size as u32)).map(OwnedIcon)
+        };
+        // Allocate both before lending either handle to Windows.
+        let small = make(SM_CXSMICON)?;
+        let big = make(SM_CXICON)?;
+        for (kind, icon) in [(ICON_SMALL, small.0), (ICON_BIG, big.0)] {
             let (kind, handle) = (WPARAM(kind as usize), LPARAM(icon.0 as isize));
             // SAFETY: the window only borrows the icon.
             unsafe { SendMessageW(window, WM_SETICON, Some(kind), Some(handle)) };
         }
-        Ok(Self(icon))
+        Ok(Self {
+            _small: small,
+            _big: big,
+        })
     }
 }
 
-impl Drop for WindowIcon {
+impl Drop for OwnedIcon {
     fn drop(&mut self) {
         // SAFETY: created in `set`, and not used after its window is closed.
         unsafe {
@@ -188,14 +257,13 @@ impl Drop for WindowIcon {
 
 fn create_tray_icon(dpi: u32) -> Result<HICON> {
     // SAFETY: plain call.
-    create_icon(unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) })
+    let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.max(16);
+    create_icon(size, tray_glyph(size as u32, uses_light_taskbar()))
 }
 
-fn create_icon(size: i32) -> Result<HICON> {
+fn create_icon(size: i32, pixels: Vec<u8>) -> Result<HICON> {
     // SAFETY: both bitmaps are created here and copied by `CreateIconIndirect`.
     unsafe {
-        let size = size.max(16);
-        let pixels = tray_glyph(size as u32, uses_light_taskbar());
         let color = CreateBitmap(size, size, 1, 32, Some(pixels.as_ptr().cast()));
         // The alpha channel decides visibility. The mask only has to exist.
         let mask_rows = vec![0u8; ((size + 15) / 16 * 2 * size) as usize];
@@ -366,7 +434,7 @@ pub struct TrayIcon {
 impl TrayIcon {
     pub fn new(queue: Rc<EventQueue>, dpi: u32) -> Result<Self> {
         static REGISTER: Once = Once::new();
-        const CLASS_NAME: PCWSTR = w!("RustDockTray");
+        const CLASS_NAME: PCWSTR = w!("GarastTray");
         // SAFETY: the class lives as long as the process, and the shared queue
         // outlives the window because `drop` destroys the window first.
         unsafe {
@@ -383,7 +451,7 @@ impl TrayIcon {
             let window = CreateWindowExW(
                 WS_EX_TOOLWINDOW,
                 CLASS_NAME,
-                w!("rust-dock tray"),
+                w!("Garast tray"),
                 WS_POPUP,
                 0,
                 0,
@@ -414,7 +482,7 @@ impl TrayIcon {
             hIcon: self.icon,
             ..Default::default()
         };
-        for (target, source) in data.szTip.iter_mut().zip(wide("rust-dock")) {
+        for (target, source) in data.szTip.iter_mut().zip(wide("Garast")) {
             *target = source;
         }
         data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
@@ -568,8 +636,8 @@ mod tests {
     #[test]
     fn the_autostart_path_is_quoted_once() {
         assert_eq!(
-            autostart_command("C:\\Program Files\\Rust Dock\\rust-dock.exe"),
-            "\"C:\\Program Files\\Rust Dock\\rust-dock.exe\""
+            autostart_command("C:\\Program Files\\Garast\\garast.exe"),
+            "\"C:\\Program Files\\Garast\\garast.exe\""
         );
         assert_eq!(autostart_command("\"C:\\a b.exe\""), "\"C:\\a b.exe\"");
     }
@@ -586,5 +654,53 @@ mod tests {
                 assert_eq!(glyph[3], 0, "the corner is transparent");
             }
         }
+    }
+
+    #[test]
+    fn migration_is_limited_to_the_previous_autostart_executable() {
+        for old in [
+            r#""C:\Program Files\Dock\rust-dock.exe""#,
+            r"C:\apps\RUST-DOCK.EXE",
+        ] {
+            assert!(should_migrate(false, Some(old)));
+            assert!(!should_migrate(true, Some(old)));
+        }
+        for other in [
+            "",
+            r"C:\not-rust-dock.exe",
+            r"C:\rust-dock.exe.old",
+            r#""C:\rust-dock.exe" --other"#,
+            r"C:\other.exe",
+            r"C:\tools\other.exe C:\backup\rust-dock.exe",
+            r#""C:\tools\other.exe" "C:\backup\rust-dock.exe""#,
+            r"rust-dock.exe",
+            r#""C:\rust-dock.exe"#,
+        ] {
+            assert!(!should_migrate(false, Some(other)));
+        }
+        assert!(!should_migrate(false, None));
+    }
+
+    #[test]
+    fn migration_does_not_delete_the_previous_value_if_the_write_fails() {
+        let mut removed = false;
+        let result = replace_run_value(
+            || Err("denied"),
+            || {
+                removed = true;
+                Ok(())
+            },
+        );
+        assert_eq!(result, Err("denied"));
+        assert!(!removed);
+        replace_run_value(
+            || Ok::<_, ()>(()),
+            || {
+                removed = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(removed);
     }
 }

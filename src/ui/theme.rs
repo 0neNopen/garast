@@ -1,4 +1,4 @@
-//! Design tokens from `DESIGN_SYSTEM.md`. Lengths are DIPs at scale 1.
+//! Design tokens from `docs/DESIGN_SYSTEM.md`. Lengths are DIPs at scale 1.
 
 use crate::config::{Config, TextColorMode};
 use crate::core::contrast::{linear, WEIGHTS};

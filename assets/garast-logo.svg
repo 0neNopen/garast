@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-labelledby="title">
+  <title id="title">Garast</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#101521"/>
+      <stop offset="1" stop-color="#1D2638"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="32%" cy="22%" r="58%">
+      <stop stop-color="#4A6286" stop-opacity=".34"/>
+      <stop offset="1" stop-color="#4A6286" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#FFFFFF" stop-opacity=".42"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity=".06"/>
+    </linearGradient>
+    <linearGradient id="arc" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#F6F9FD"/>
+      <stop offset="1" stop-color="#96B0CC"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#EAF3FC"/>
+      <stop offset="1" stop-color="#88ACD4"/>
+    </linearGradient>
+    <clipPath id="circle-clip">
+      <circle cx="50" cy="50" r="30.5"/>
+    </clipPath>
+  </defs>
+  <rect x="2" y="2" width="96" height="96" rx="22" fill="url(#bg)" stroke="#070A10" stroke-width=".7"/>
+  <rect x="2" y="2" width="96" height="96" rx="22" fill="url(#glow)"/>
+  <rect x="3" y="3" width="94" height="94" rx="21" fill="none" stroke="url(#rim)" stroke-width="1"/>
+  <g transform="translate(0, 2.4)" opacity=".45">
+    <path d="M 74.7 32.1 A 30.5 30.5 0 1 0 80.5 50 L 67.5 50 A 17.5 17.5 0 1 1 64.2 39.7 Z" fill="#05070C"/>
+    <rect x="48.3" y="45.8" width="32.2" height="12.4" rx="6.2" fill="#05070C" clip-path="url(#circle-clip)"/>
+  </g>
+  <path d="M 74.7 32.1 A 30.5 30.5 0 1 0 80.5 50 L 67.5 50 A 17.5 17.5 0 1 1 64.2 39.7 Z" fill="url(#arc)" stroke="#FFFFFF" stroke-opacity=".45" stroke-width=".9"/>
+  <rect x="48.3" y="45.8" width="32.2" height="12.4" rx="6.2" fill="url(#bar)" stroke="#FFFFFF" stroke-opacity=".55" stroke-width=".9" clip-path="url(#circle-clip)"/>
+</svg>

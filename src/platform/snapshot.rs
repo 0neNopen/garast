@@ -30,7 +30,7 @@ use crate::core::geometry::RectPx;
 const PW_RENDERFULLCONTENT: PRINT_WINDOW_FLAGS = PRINT_WINDOW_FLAGS(2);
 /// Then there is no picture.
 const PATIENCE: Duration = Duration::from_millis(120);
-const CLASS_NAME: PCWSTR = w!("RustDockSnapshot");
+const CLASS_NAME: PCWSTR = w!("GarastSnapshot");
 
 /// The pixels of a window from top to bottom: blue, green, red and alpha, multiplied with
 /// alpha. There is an empty column at the left and at the right.
@@ -73,7 +73,7 @@ impl Stage {
             let window = CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 CLASS_NAME,
-                w!("rust-dock"),
+                w!("Garast"),
                 WS_POPUP,
                 0,
                 0,

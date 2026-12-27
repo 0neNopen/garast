@@ -1,18 +1,19 @@
 [package]
-name = "rust-dock"
-version = "0.1.0"
+name = "garast"
+version = "1.0.0"
+license = "MIT"
 edition = "2021"
 rust-version = "1.82"
 description = "Pure-native Windows 11 Clear Liquid Glass dock and desktop shell replacement"
-repository = "https://github.com/0neNopen/rust-dock"
+repository = "https://github.com/0neNopen/garast"
 publish = false
 
 [lib]
-name = "rust_dock"
+name = "garast"
 path = "src/lib.rs"
 
 [[bin]]
-name = "rust-dock"
+name = "garast"
 path = "src/main.rs"
 
 [dependencies]
@@ -107,6 +108,10 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# Keep dependencies at "s" and optimize Garast itself for a small native image.
+[profile.release.package.garast]
+opt-level = "z"
 
 # Smaller debug info keeps incremental links fast on the 8 GB target machine.
 [profile.dev]

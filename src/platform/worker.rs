@@ -625,7 +625,7 @@ mod tests {
     /// The test starts itself again, as the program that hangs.
     #[test]
     fn a_dock_that_hangs_at_its_end_is_gone_soon() {
-        const ROLE: &str = "RUST_DOCK_TEST_HANGS";
+        const ROLE: &str = "GARAST_TEST_HANGS";
         if std::env::var_os(ROLE).is_some() {
             end_at_the_latest(Duration::from_millis(50));
             std::thread::sleep(LONG);

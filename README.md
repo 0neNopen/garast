@@ -1,125 +1,116 @@
-# rust-dock
+<div align="center">
+  <img src="assets/garast-logo.svg" width="76" alt="Garast logo" />
+  <h1>Garast</h1>
+  <p>A native Windows 11 glass dock that brings apps, windows and system controls together.</p>
+  <p>
+    <img alt="Windows 11" src="https://img.shields.io/badge/Windows-11-334155" />
+    <img alt="Rust" src="https://img.shields.io/badge/Rust-native-374151" />
+    <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-475569" /></a>
+    <a href="https://github.com/0neNopen/garast/actions/workflows/ci.yml"><img alt="Windows CI" src="https://github.com/0neNopen/garast/actions/workflows/ci.yml/badge.svg" /></a>
+    <img alt="Native binary under 2.1 MB" src="https://img.shields.io/badge/native_binary-%3C_2.1_MB-334155" />
+    <img alt="0% settled idle CPU" src="https://img.shields.io/badge/idle_CPU-0%25-475569" />
+  </p>
+  <a href="#quick-start-build-from-source">Build</a> ·
+  <a href="#keyboard-shortcuts--mouse-gestures">Shortcuts</a> ·
+  <a href="#configuration-reference">Configure</a> ·
+  <a href="SECURITY.md">Audit</a>
+</div>
 
-A standalone, open-source dock and desktop shell replacement for Windows 11. Written in Rust, it combines live glass, a launcher, window previews and a modular Control Center in a single native interface.
+## Preview
 
-## Why `rust-dock`?
+<p align="center">
+  <img src="assets/garast-dock-split.png" alt="Garast three-pill modular Clear Liquid Glass dock over split dark and white backgrounds" width="100%" />
+</p>
 
-- **Bottom-centered layout.** Arrange launch, app and status controls in one or more floating glass pills. Settings → Dock reserves space above popovers for top-edge bars.
-- **Native rendering.** Win32 and Windows.UI.Composition provide the window system and blurred backdrop. Direct2D, DirectWrite and taffy draw and arrange the controls. The target on 8 GB PCs is under 30 MB idle working set with no browser processes.
-- **Crash-Safe Windows Taskbar Replacement:** Optionally hides `Shell_TrayWnd` backed by a detached trampoline watchdog (`rust-dock-watchdog.exe`) that restores the Windows taskbar in `< 60 ms` even after `taskkill /T /F` or a crash.
-- **Anti-AI-Slop Visual Craft:** Restrained Clear Liquid Glass with crisp 1px specular rims, modular floating pills, pure Direct2D vector chrome iconography, adaptive `Auto / Dark / Light` contrast, and critically damped spring physics — zero neon defaults, zero glowing halos, zero emoji UI chrome.
+<p align="center">
+  <img src="assets/garast-hero.png" alt="Garast centered Launcher and Power Menu above modular dock" width="100%" />
+</p>
 
-## Documentation & Agent Handoff Suite
+<p align="center">
+  <a href="assets/garast-launch.mp4"><strong>Watch the 15-second launch film (1080p MP4)</strong></a>
+</p>
 
-Every file below is written so either a human developer or another AI coding agent can pick up this repository cold and execute cleanly:
+<details>
+  <summary>More motion &amp; Mission Control captures</summary>
+  <br />
+  <p align="center">
+    <img src="assets/garast-overview.png" alt="Garast Spatial Mission Control Overview fly-to-grid filmstrip" width="100%" />
+  </p>
+  <p align="center">
+    <img src="assets/garast-motion.png" alt="Garast origin-anchored Calendar bloom and shared-element Preview Glide" width="100%" />
+  </p>
+</details>
 
-| File | Purpose |
-| :--- | :--- |
-| [`PRD.md`](PRD.md) | Product Requirements Document — vision, target hardware, screen clearance and exclusions, Phase 1–3 specs, non-goals, and acceptance criteria. |
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Technical architecture — Clear Liquid Glass pipeline (`CreateBackdropBrush` + Direct2D), multi-pane lazy popovers, on-demand native Settings GUI, crash-safe taskbar watchdog, and mandatory Win32/COM safety rules. |
-| [`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md) | Anti-AI-Slop Clear Liquid Glass design specification — color tokens, modular Control Center pills, adaptive contrast, dock proportions, typography, and banned patterns. |
-| [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) | Step-by-step TDD implementation plan across Phase 1 (shipped) and Phase 2–3 with module boundaries, interfaces, tests, and verification gates. |
-| [`AGENTS.md`](AGENTS.md) | Operating manual & handoff rules for AI coding agents working on this repo. |
+Try the three-pill [sample layout](#configuration-reference) to put the clock and network meter on the left, apps in the middle and system controls on the right. Launcher and the Power Menu stay centered as you rearrange the dock.
 
-## Build & Configure
+## Highlights
+
+- **Clear Liquid Glass.** Windows Composition blurs the live desktop behind each pill. Direct2D draws crisp symbols and text with independent contrast for each part of the dock.
+- **Free modular layout.** Alt-drag a module or use the visual builder. Keep everything in one pill or split it into groups. Adjust magnification and motion independently.
+- **Control Center.** Change audio devices, mix apps, manage Wi-Fi and Bluetooth, or check link speed and a 30-second network sparkline.
+- **Launcher and Clipboard Hub.** Find apps, settings and local files. Pin text, notes and images, or search emoji, kaomoji and symbols.
+- **Spatial Overview and Genie motion.** Preview live windows, type to filter the grid and watch windows flow into their dock icons. Motion respects Windows preferences and Energy Saver.
+
+Garast targets 8 GB systems. The size badge refers to the Windows x64 release executable. The CPU badge describes a settled test with live network sampling off. Active meters, audio, input and animation use CPU while they work. Closing a panel releases its graphics surfaces.
+
+## Security & privacy at a glance
+
+Garast works offline with no telemetry, auto-updater, embedded browser or DLL injection. Keyboard interception is opt-in. Unpinned clipboard history stays in memory. Windows DPAPI protects saved pins. A detached watchdog handles taskbar and animation recovery after a crash. Read the [security and audit guide](SECURITY.md) for boundaries and verification steps.
+
+## Quick start (build from source)
+
+Use Windows 11 x64, Rust stable with the MSVC toolchain, Visual Studio C++ Build Tools and the Windows 11 SDK. From a checkout, run these commands in PowerShell. The first fetch populates the dependency cache and can be skipped on a prepared machine.
 
 ```powershell
-cargo build --release
-.\target\release\rust-dock.exe
+cargo fetch --locked
+cargo test --locked --offline
+cargo build --release --locked --offline
+.\target\release\garast.exe
 ```
 
-- Right-click the tray icon for quick controls (`Show/Hide Dock`, `Visibility Mode`, `Hide Windows Taskbar`, `Start with Windows`, `Settings...`, `Open Config`, `Reload Config`, `Exit`).
-- Global hotkeys: `Alt+Space` (App Launcher), `Alt+X` (Power Menu), `Alt+P` (Display Projection), `Alt+V` (Clipboard, Emoji, Kaomoji & Symbols), ``Alt+` `` (Window Overview). Change them or switch them off under `Settings...` → `Launcher & Hotkeys`, or in `config.toml`.
-- `Replace Windows key shortcuts` (`intercept_win_key`, off by default) on the same page gives `Win`, `Win+S`, `Win+X`, `Win+P`, `Win+A`, `Win+V` and `Win+Tab` to `rust-dock`. All other shortcuts stay with Windows, also `Win+Ctrl+Left`, `Right` and `D` for its desktops. It uses a keyboard hook, which looks only at these keys and is gone while an app fills the screen; turn it off if a game anti-cheat objects.
-- `Replace Alt+Tab` (`replace_alt_tab`, off by default) shows all windows as live pictures on glass. Hold `Alt` and press `Tab`, `Shift+Tab` or the arrow keys, `Delete` or `W` to close the chosen window, `Escape` to stay where you are. It uses the same hook.
-- The Window Overview (`overview_hotkey`, and `Win+Tab` with the setting above) shows all windows at once. Just type to find one. `Desktops ↗` opens Task View of Windows with its desktops.
-- `Liquid minimize animation` on the page `Dock` (`minimize_animation`, on by default) lets windows flow into their icon and out of it. Meanwhile, the dock turns off the animation of Windows for that (`iMinAnimate`), which Windows also uses for maximizing, and puts it back whatever ends the dock. In full screen and with Energy Saver, Windows does it as usual.
-- The launcher also finds files and folders on the desktop, in `Downloads` and in `Documents` (`launcher_search_files`, on by default). It reads only their names, and only when it opens.
-- Right-click an app on the dock for `New window`, `Pin to dock`, `Run as administrator`, `Open file location`, `Close window` and `End task`. `End task` asks for a second click and then ends all processes of the app without saving anything. It is not there for File Explorer, for what Windows needs and for apps that run as administrator, and it only closes the window of a web app, never its browser. A middle click opens another window.
-- Turn the wheel above the Wi-Fi and volume symbols of the dock for the volume (`2 %` per notch), or click them with the middle button to mute.
-- In the launcher, a right click on any app or result opens its menu, and `Pin to dock` leaves the launcher open. While you type, `Tab` goes through `All`, `Apps`, `Settings` and `Files`, and the card on the right has the same actions as buttons.
-- The clipboard history (`enable_clipboard_history`, on by default) keeps the last `25` texts and up to `5` pictures (`12 MB` at most) in memory, never on the disk, and forgets them when the dock ends. Only what you pin stays, with the notes that you write with `+`: in `%APPDATA%\rust-dock\clipboard_pins.json`, and pictures in the folder `clipboard_pins` beside it. Windows encrypts both for your account (DPAPI), but every program that you run can still ask Windows for them. Unpin or delete it, and it leaves the disk at once. So do not pin passwords. What an app marks as private, as password managers do, is not even read. A copy without such a mark is kept like any other text. Many password managers that run as an extension of a browser cannot set one. Switch it off on the page `Launcher & Hotkeys`.
-- On the tab `Clipboard`, a click selects a row, and the copy button, `Enter` or `Ctrl+C` copies it. A click or `Enter` on an emoji, kaomoji or symbol also presses `Ctrl+V` in the app in front (`Paste emoji and symbols at once`, `clipboard_auto_paste`, on by default). Emoji can be searched in English and Indonesian. Everything is offline; only `GIF ↗` opens the panel of Windows, which loads its GIFs from the network. Apps that run as administrator take no keys from the dock, so press `Ctrl+V` yourself there.
-- `Clock style` (`Clean`, `Pixel Matrix`, `Flip Glass`) and `Show date on the dock` are on the page `Control Center & Clock`. The small button of the calendar changes the style as well.
-- `Liquid music wave` on the page `Dock` (`dock_audio_wave`, off by default) lets the upper edge of the glass move with the music, as high as the volume of Windows allows. It rests in silence, while muted, on a hidden dock and with Energy Saver.
-- Drop files on an app of the dock to open them with it, or between two apps to pin them.
-- `Energy Saver` in the Control Center needs no administrator. It raises the threshold of the active power plan and gives your own one back, at the latest when the PC is plugged in. Windows may start it only on battery.
-- The ink of the dock follows what is behind it (`adaptive_auto_contrast`, on by default), as long as the text color is `Auto`.
-- **Replacing the default Windows Taskbar cleanly (recommended):** Enable **Hide Windows Taskbar** in the `rust-dock` tray menu (and optionally turn on Windows Settings → Personalization → Taskbar → *Automatically hide the taskbar* so maximized windows reclaim full 100% screen height with zero bottom gap).
-- `Open Config` creates `%APPDATA%\rust-dock\config.toml` with comments for every setting. Glass clarity is controlled by `glass_opacity` (`0.06` default, `0.0` pure clear frosted glass, up to `0.85`).
+Right-click the tray icon to open **Settings**, reload configuration or exit. Taskbar hiding and Windows shortcut replacement are off by default on a fresh profile. When upgrading, exit the previous dock before starting Garast. First launch copies eligible settings, app pins and encrypted clipboard pins while keeping the previous profile as a backup. A recognized startup entry follows the new executable.
 
-## Roadmap Summary
+## Keyboard shortcuts & mouse gestures
 
-- **Phase 1 (Shipped — Daily-Driver Clear Frosted Glass Dock):** Floating bottom glass dock (`0.72 MiB` binary, `142` passing tests), pinned + running window reconciliation, high-res icons, macOS spring magnification, live `DwmRegisterThumbnail` hover previews, smart auto-hide + Chromium/Brave `F11` fullscreen detection, crash-safe taskbar watchdog, and Win32 system tray.
-- **Phase 2A (Shipped @ `b51c555` — 3-Zone Island, Control Center, Calendar & Glass Menus):** Sleek grounded bottom proportions (`scale = 0.88`, `bottom_margin_dip = 6.0`), `0.90 MiB` binary, `281/281` tests passing, `< 1 MB` idle Working Set after trim, `0 ms` idle CPU. Includes 3-Zone Mini Control & Status Island (repositioned Tray `^`, Control Center, minute-aligned Clock), Modular Clear Glass Control Center (per-card shadows, Wi-Fi, Bluetooth, native `Keep Awake`, Volume, Brightness, Screenshot, Settings, Battery, Lock/Sleep, optional Media), pure-Rust Glass Calendar (`Notifications` shortcut), and reusable Clear Glass Power Menu (`Win+X` via right-click `⊞` / `Alt+X`) & App Context Menu.
-- **Phase 2B (Shipped — Glass App Launcher, Smoked Liquid Glass Settings Control Panel & Display Projection):** `1.10 MiB` binary, `403/403` tests passing, `< 1 MB` idle Working Set after trim, `0 ms` idle CPU.
-  - **Glass App Launcher / Spotlight (`Alt+Space` / `⊞`):** Centered Liquid Glass Start Menu replacement with specular glass search bar, async `.lnk` + UWP indexer, fuzzy search, inline calculator, Pinned/All Apps grid, and unplated UWP app icons.
-  - **Built-in On-Demand Smoked Liquid Glass Settings Control Panel:** Pure-Direct2D window with floating inset sidebar, 1-click Theme Presets, Transparency 0–100%, Blur, Tint, Text `Auto/Dark/Light`, Dock Scale `70–140%`, Bottom Margin, Magnification, Taskbar Hide, Island/Clock/Hotkey toggles, safe 2-click `Reset to Defaults`, and Live Mini Preview — drops to **0 MB RAM when closed**.
-  - **Glass Display Projection (`Project` / `Alt+P`), Modern Standby Sleep Fix & 2-Click Power Safety:** Native `SetDisplayConfig` display switcher (`PC screen only`, `Duplicate`, `Extend`, `Second screen only`), Modern Standby S0 sleep check (`GetPwrCapabilities` avoiding accidental S4 hibernate), deduplicated single Control Center `Settings` button, and 2-click red confirmation on `Restart` / `Shut down`.
-- **Phase 3A (Shipped @ `3fd333f` — In-Place Wi-Fi & Sound Pages, Liquid Music Wave, Hardware `Fn` OSD & Unified Attached Default):** `1.25 MiB` binary, `502/502` tests passing, `< 10 MB` Working Set 5 s after anything is closed, `0 ms` idle CPU.
-  - **In-Place `← Wi-Fi` & `← Sound` Pages:** `Wi-Fi >` and `Volume >` turn the Control Center into a page of the same size: nearby networks with 1-click Connect / Disconnect, and the output devices with a volume slider and mute button for each app. `Backspace` goes back, `Escape` closes.
-  - **Calm `Attached` Dock (Default) & Opt-In Liquid Music Wave (`dock_audio_wave`):** Unified single dock pill by default (`control_pill_style = "attached"`), synced live preview, zero right-side wobble during hover. A thin wave of white light follows the music along the bottom rim at `30 FPS`, and rests at `0%` CPU and GPU in silence, while muted, on a hidden dock and on Battery Saver.
-  - **Hardware `Fn` OSD (`show_hardware_osd`):** A small glass pill above the dock for Volume, Microphone Mute, Brightness, Wi-Fi and Bluetooth.
-- **Phase 3A+ (Shipped @ `3ae1a66` — Shell & Connectivity Polish):** `1.39 MiB` binary, `616/616` tests passing, `< 5 MB` Working Set 6 s after anything is closed, `0 ms` idle CPU.
-  - **Wi-Fi Password In Place & `← Bluetooth` Page:** A new WPA2/WPA3-Personal network opens a password field in its own row (`•`, vector eye, `Enter` / `Escape` / `Ctrl+V`). The password goes only to Windows, which stores it encrypted, and is overwritten in memory right away. `Bluetooth >` lists the paired devices with their kind, state and battery, and connects or disconnects audio devices with one click.
-  - **Deeper Launcher Search:** `132` settings and tools of Windows (`Mobile hotspot`, `Cast`, `Device Manager`, `Environment Variables`, …) with synonyms, packaged apps of PC makers also by the name of the maker, and local files and folders. `Restart` and `Shut down` ask for a second press.
-  - **One Volume Pill:** Windows' own volume and brightness pop-up is transparent and hidden while the pill of `rust-dock` is there.
-  - **Opt-In Windows Key (`intercept_win_key`, off by default):** `Win`, `Win+S`, `Win+X`, `Win+P` and `Win+A` open the glass windows of `rust-dock`.
-- **Phase 3B (Shipped @ `ce651d4` — Battery, Adaptive Contrast, Open With & Clipboard):** `1.53 MiB` binary, `742/742` tests passing, `< 3 MB` Working Set 6 s after anything is closed, `0 ms` idle CPU.
-  - **Battery on the Dock & `← Battery & Power` Page:** Vector battery with a bolt while plugged in, a leaf for Energy Saver, amber at `<= 20%` and red at `<= 10%`, on request with its percentage. A click opens the page with the time that is left, Energy Saver, the memory and the power mode of Windows.
-  - **1-Click `Energy Saver`:** A tile in the Control Center that follows Windows in both directions.
-  - **Three Clocks for the Calendar (`calendar_clock_style`):** `Clean`, `Pixel Matrix` (`5 × 7` dots) and `Flip Glass` (split cards), changed in the Settings or with the small button of the calendar.
-  - **Adaptive Contrast (`adaptive_auto_contrast`):** Dark ink above white windows and light ink above dark ones, for the dock and for everything that opens above it. It looks only after something has changed.
-  - **Open With:** Files dropped on an app of the dock open there, also several at once and with packaged apps.
-  - **Glass Clipboard History (`Alt+V`, optionally `Win+V`) & `Pick color`:** The last `25` texts with pins, only in memory. A glass loupe picks the color of any pixel as `#RRGGBB`, from the clipboard history or from the launcher.
-- **Phase 3C (Shipped @ `6cc9c63` — Seamless Liquid-Top Wave, Direct Dockbar Clock & Offline Clipboard/Emoji Hub):** `1.67 MiB` binary, `821/821` tests passing, `< 2 MB` Working Set 6 s after anything is closed (about `9 MB` for some seconds whenever the clock goes on), `0 ms` idle CPU.
-  - **Liquid Music Wave on the Upper Edge:** The frosted glass of the dock itself melts at its upper edge and moves with the loudness of the music, its drums and the volume of Windows. One body of glass with one rim, one wave over all pills in `Attached` and `Detached`, always behind icons and names, and open for every click. About `6 %` of the GPU with music (in `dwm.exe`, which blurs the glass), nothing `1.75 s` after it.
-  - **The Clock of the Calendar on the Dock:** `Clean`, `Pixel Matrix` or `Flip Glass`, with or without the date, in a room that never changes its width.
-  - **Clipboard & Input Hub (`Alt+V`, optionally `Win+V`):** `Clipboard` with texts and pictures, `Emoji` in the 3D look of Windows 11, `Kaomoji` and `Symbols`, with search, sections and what was used last. One click pastes. `GIF ↗` hands over to Windows.
-- **Phase 3D (Shipped @ `22ea045` — True PWA Identity, Split-Pane Launcher, Persistent Pinned Clips & Safe `End task`):** `1.80 MiB` binary, `931/931` tests passing, `< 1 MB` Working Set 6 s after the launcher or the clipboard is closed, `0 ms` idle CPU.
-  - **Web Apps Are Apps:** A Store web app and the web apps of Brave, Chrome and Edge have their own icon, name and pin on the dock, and start in their own window instead of their browser.
-  - **Full Menu for Every App:** `New window`, `Pin to dock`, `Run as administrator`, `Open file location`, `Close window` and a red two-click `End task` that also ends what runs in the background, but never Windows itself or the browser behind a web app.
-  - **Quick Hands:** Middle click for another window, wheel for the volume, middle click to mute, and up to three dots for the windows of an app.
-  - **Launcher in Two Columns:** Tabs for apps, settings and files, a best match, groups, and a card with everything that can be done with the result. A right click opens the same as a menu, also on the grid of apps.
-  - **Clipboard That Remembers:** Copy, pin and delete on every row, a search, notes with `+`, and pins that are still there after a restart, pictures included (lossless PNG, written by Windows).
-- **Phase 4 (Shipped — Glass `Alt+Tab`, `Win+Tab` Mission Control & Liquid-Glass Genie Minimize/Restore):** `1.90 MiB` binary, `1022/1022` tests passing, `0.3–11 MB` Working Set 6 s after anything is closed, `0 ms` idle CPU.
-  - **Glass `Alt+Tab` (`replace_alt_tab`, off by default):** All windows as live pictures, the one from before chosen first, closed with `Delete`, and nothing on the screen for a quick press.
-  - **Window Overview (``Alt+` ``, optionally `Win+Tab`):** Every window at once with its own proportions, minimized ones as well, and found by typing.
-  - **Windows Flow Into the Dock (`minimize_animation`):** A minimized window becomes a stream of glass that ends in its icon, and comes back out of it. No gap before it, no trace after it, and the setting of Windows is back even after `taskkill /T /F`.
-  - **Quick Exit & Private Pins:** The dock is out of sight at once and has ended in less than `200 ms` (later only while the disk of the PC does not answer), and pinned texts, notes and pictures are encrypted for the Windows account of the user.
+| Action | Default | Optional replacement |
+| --- | --- | --- |
+| Launcher | Alt+Space or click Launcher | Win or Win+S |
+| Power Menu | Alt+X or right-click Launcher | Win+X |
+| Project | Alt+P | Win+P |
+| Clipboard Hub | Alt+V | Win+V |
+| Overview | <kbd>Alt</kbd> + <kbd>&#96;</kbd> | Win+Tab |
+| Control Center | Click Controls | Win+A |
+| Window switcher | Windows handles Alt+Tab | Enable **Replace Alt+Tab** |
 
-## Phase 5 · Network, Sound and placement
+- Hover an app for live previews. Right-click for app actions or middle-click to open another window.
+- Drag a pinned app to reorder it. Hold Alt and drag a module to move it across the app strip.
+- Scroll over the audio controls to change volume. Middle-click to mute. Click the clock for Calendar.
+- Press Escape to dismiss a panel. Configure shortcuts in **Settings → Launcher & Hotkeys**.
 
-Click the speed indicator to see the last 30 seconds of traffic and the link speed on the Wi-Fi page. The two rows show download above upload. The meter reads local interface counters and generates no test traffic. Link speed is the negotiated adapter rate. It can be much higher than the current transfer rate.
+## Configuration reference
 
-In **Settings → Network**, select **Compact** for the busier direction or **Popover only** to reclaim the entire slot. The switch and style affect the dock only. The Wi-Fi page remains available through Control Center.
-
-In **Settings → Dock**, set **Top screen clearance** from 0 to 300 DIPs. To ignore a process in window lists and visibility checks, list its executable name in the configuration file. Matching is case insensitive.
-
-```toml
-show_dock_net_speed = true
-net_speed_style = "stacked" # stacked, compact, popover_only
-net_speed_unit = "bytes"    # bytes, bits
-net_speed_dim_idle = true
-top_clearance_dip = 24.0
-excluded_apps = []          # e.g. ["example-overlay.exe"]
-```
-
-Sound uses the same application names and icons as the dock. If a browser shares one audio session with several apps, the mixer uses a unique active media identity when available. A combined name means that the volume slider affects a shared session. Automatic contrast follows the desktop separately under each dock section.
-
-## Phase 6 · Customize the dock
-
-Hold **Alt** and drag the clock, launcher, tray, controls, network speed or battery across the dock. Release to save the new order. Drag a pinned app normally to reorder your pins.
-
-In **Settings → Dock → Dock layout**, select a chip and use the arrows to move it, including the whole Apps strip. **Pill split** opens or joins a gap. **Divider** adds or removes an engraved line. These controls edit the boundary after the selected chip, or before the last chip. **Reset layout** restores the original attached order. Check the result on the dock or in the **Appearance** preview.
-
-For example, this single line in `config.toml` places the clock and transfer rates on the left, apps in the middle, and the remaining controls on the right.
+Garast stores `config.toml` and `dock.json` in `%APPDATA%\garast\`. Edit settings visually or choose **Open Config** in the tray and then **Reload Config**. The [configuration template](src/config.rs) lists every key and default.
 
 ```toml
 dock_layout = ["clock", "net_speed", "gap", "launcher", "divider", "apps", "gap", "tray", "controls", "battery"]
+panel_alignment = "centered"
+visibility_mode = "dodge_active"
 smooth_animations = true
 ```
 
-The default layout still follows **Control island**. In a custom layout, **Attached** joins all groups with dividers. **Detached** can add a split next to Apps. Hidden modules keep their saved slots. Unavailable hardware and empty groups take no space.
+| Key | What it controls |
+| --- | --- |
+| `dock_layout` | One `apps` anchor, optional modules, `divider` within a pill and `gap` between pills |
+| `panel_alignment` | `centered` by default or `follow` for Control Center and Calendar. App previews and menus always follow their icon |
+| `visibility_mode` | `always_visible`, `auto_hide` or `dodge_active` |
+| `top_clearance_dip` / `excluded_apps` | Clearance from 0 to 300 DIPs and case-insensitive executable exclusions |
+| `show_dock_net_speed` / `net_speed_style` | Enable the badge and choose `stacked`, `compact` or `popover_only` |
+| `smooth_animations` / `minimize_animation` | Interface motion and window transitions |
+| `enable_clipboard_history` | Keep recent copies in memory until exit |
+| `intercept_win_key` / `replace_alt_tab` | Separate opt-ins for Windows shortcuts and the live switcher |
 
-**Smooth animations** controls the moving hover highlight, app motion, popover bloom, preview glide and window flights in Overview. Windows client-area animation preferences and Energy Saver take priority. To see Overview, use ``Alt+` `` or the configured shortcut. Type to filter, then select a card or press Enter to switch.
+## Documentation
+
+[Product requirements](docs/PRD.md) · [Architecture and Win32 safety](docs/ARCHITECTURE.md) · [Design system](docs/DESIGN_SYSTEM.md) · [Implementation history](docs/IMPLEMENTATION_PLAN.md)
+
+[Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [MIT license](LICENSE)

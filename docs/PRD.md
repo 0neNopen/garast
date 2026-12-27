@@ -1,7 +1,7 @@
-# Product Requirements Document (PRD) — `rust-dock`
+# Product Requirements Document (PRD) — `Garast`
 
-**Version** 3.1 · Phases 1–5 shipped · Phase 6 in review
-**Date:** 2026-12-26  
+**Version** 1.0.0 · Phases 1–6 shipped · Phase 7 in review
+**Date:** 2026-12-27  
 **Platform:** Windows 11 x86_64 (Primary target: Windows 11 Home 26H2)  
 
 **Implementation Language:** Rust (Pure Native — Zero WebView2 / Zero Electron)
@@ -10,7 +10,7 @@
 
 ## 1. Executive Summary & Product Vision
 
-`rust-dock` is a standalone open-source Windows 11 dockbar and desktop shell replacement in Rust.
+`Garast` is a standalone open-source Windows 11 dockbar and desktop shell replacement in Rust.
 
 ### Scope
 
@@ -56,8 +56,8 @@ The dock provides bottom-centered access to apps and system controls. All functi
 | Screen Region | Owner | Contract |
 | :--- | :--- | :--- |
 | **Top edge** | User-configured | Reserve `top_clearance_dip` above popovers. Default 24 DIPs, range 0–300. |
-| **Bottom-Center (`y = bottom - bottom_margin_dip`)** | **`rust-dock` (Main Dock Pill + Mini Control Island)** | Owned exclusively by `rust-dock`. Default `bottom_margin_dip = 6.0 DIP` (configurable `0.0..=24.0 DIP`) so when the default Windows Taskbar is hidden, the dock sits low, grounded, and cleanly aligned to the bottom bezel without looking high/floating. |
-| **Center Popover Zone (`top_clearance_dip <= y < dock_top`)** | **`rust-dock` (Previews / Control Center / App Launcher / Settings)** | All flyouts open centered along the vertical symmetry axis using the exact same Clear Liquid Glass + `PaneShadow` engine, and drop GPU surfaces immediately on close. |
+| **Bottom-Center (`y = bottom - bottom_margin_dip`)** | **`Garast` (Main Dock Pill + Mini Control Island)** | Owned exclusively by `Garast`. Default `bottom_margin_dip = 6.0 DIP` (configurable `0.0..=24.0 DIP`) so when the default Windows Taskbar is hidden, the dock sits low, grounded, and cleanly aligned to the bottom bezel without looking high/floating. |
+| **Center Popover Zone (`top_clearance_dip <= y < dock_top`)** | **`Garast` (Previews / Control Center / App Launcher / Settings)** | All flyouts open centered along the vertical symmetry axis using the exact same Clear Liquid Glass + `PaneShadow` engine, and drop GPU surfaces immediately on close. |
 
 ---
 
@@ -70,7 +70,7 @@ The dock provides bottom-centered access to apps and system controls. All functi
 - **FR-1.3:** Cosine wave icon magnification with critically damped springs + hover glass tooltip.
 - **FR-1.4:** Live hardware-accelerated `DwmRegisterThumbnail` preview popover with close `×`, minimized placeholder fallback, and `y >= top_clearance_dip` clearance.
 - **FR-1.5:** Visibility modes (`dodge_active`, `auto_hide`, `always_visible`) + Chromium/Brave `F11` fullscreen detection.
-- **FR-1.6:** Crash-safe Windows Taskbar hiding (`hide_windows_taskbar`) backed by detached trampoline watchdog (`rust-dock-watchdog.exe`) surviving `taskkill /T /F` and cancelled shutdowns.
+- **FR-1.6:** Crash-safe Windows Taskbar hiding (`hide_windows_taskbar`) backed by detached trampoline watchdog (`garast-watchdog.exe`) surviving `taskkill /T /F` and cancelled shutdowns.
 - **FR-1.7:** System tray (`Shell_NotifyIconW`), `Start with Windows`, non-destructive `config.toml`, single-instance mutex.
 
 ---
@@ -104,7 +104,7 @@ Every Phase 2 module can be enabled/disabled in `config.toml` or via the Phase 2
 - **Clear Liquid-Glass Calendar Popover:**
   - Opens centered `10 DIP` above the dock pill (`y >= top_clearance_dip`, lazy GPU surface dropped on close): full local date + live clock header, `<` / `>` month navigation, `Today` jump button, 7-column monthly grid with `#0A84FF` today highlight, and a quick `Notifications` trigger (`Win+N`) at the bottom.
 - **Clear Liquid-Glass Power Menu (`Win+X` Replacement) & Dock Context Menus:**
-  - Reusable pure-Rust `GlassMenu` popover replacing opaque Win32 menus everywhere in `rust-dock`:
+  - Reusable pure-Rust `GlassMenu` popover replacing opaque Win32 menus everywhere in `Garast`:
     1. **Glass Power Menu:** Triggered by **right-clicking the Launcher (`⊞`) icon** on the Dock OR pressing configurable hotkey **`Alt+X`** (`RegisterHotKey`, zero `WH_KEYBOARD_LL`; `Win+X` itself is reserved by Windows `explorer.exe`). Provides direct access to: *Installed apps, Power Options, Event Viewer, System, Device Manager, Network Connections, Disk Management, Computer Management, Terminal, Terminal (Admin), Task Manager, Settings, File Explorer, Search (opens Glass Launcher), Run, Shut down / Restart / Sleep / Lock / Sign out, and Show Desktop*. Destructive power actions (**`Restart`** and **`Shut down`**) require a **2-click inline confirmation** (1st click highlights `#FF453A` with `"Click again to Restart/Shut down"`; 2nd click executes; leaving/closing disarms).
     2. **Glass App Context Menu:** Right-clicking any app icon on the Dock opens a Clear Liquid Glass menu (`Open / New Window`, `Pin / Unpin from Dock`, `Close Window(s)`) matching the rest of the shell.
 
@@ -199,7 +199,7 @@ Every Phase 3 feature is **opt-in / event-driven** so idle overhead remains `0.0
     - **1-Click Auto-Paste (`clipboard_auto_paste = true` default, Settings → Launcher & Hotkeys):** Clicking or pressing `Enter` on any emoji, kaomoji, or symbol (since Phase 3D no longer on a clip or an image, which are only copied, see FR-3.14) puts it on the clipboard, closes the popover, restores foreground focus to `behind_popover` if the search bar had focus, and sends a clean synthetic `Ctrl+V` (`SendInput`, `OWN_KEY`) so it inserts immediately into the active app just like native `Win+V` (or copy-only when `clipboard_auto_paste = false`). It waits until the app has had the focus for `30 ms` and no key is held any more. An emoji, a face or a symbol is marked as private on the way, so it fills neither this history nor the one of Windows. An app that runs as administrator takes no keys from the dock.
 - **FR-3.12 (Phase 3D): True PWA / Store Web-App Identity, Safe `End task`, Full Dockbar Context Menu & Quick Controls:**
   - **PWA & Store Web-App Identity (`a Store web app`, Brave/Chrome/Edge PWAs, Firefox Private Browsing):** Promotes distinct window `PKEY_AppUserModel_ID` + `PKEY_AppUserModel_Relaunch*` properties so browser-hosted PWAs and Store web apps NEVER fall back to the host browser (`msedge.exe`/`brave.exe`/`chrome.exe`) for icon, name, grouping, or relaunch; launches packaged `family!app` AUMIDs cleanly via `IApplicationActivationManager::ActivateApplication` and filters uninstall shortcuts (`Uninstall ...` / `\uninstall\`) + Start Menu duplicates. The relaunch properties are often empty (also those of a Store web app), so the name, the icon and the way to start come from the Start Menu, by the ID of the window. The profiles of a browser stay together below its icon, because they are windows of the browser itself. Pins from older versions take over the identity of today.
-  - **Safe `End task` (2-Click Red Confirm) & Full Dock Context Menu:** Dock right-click menu adds `New window`, `Run as administrator` (desktop apps), `Open file location`, and **`End task`** (2-click `#FF453A` confirmation; natively terminates the app + background/helper processes of the same executable/package via Win32 `TerminateProcess` with zero CMD flash). Strictly excluded for `explorer.exe`, `ApplicationFrameHost.exe`, `rust-dock.exe`, and host browsers of PWAs (ending a PWA closes only that PWA). `36` system programs that Windows or all apps need are never offered and never ended. Of `python.exe`, `cmd.exe`, `java.exe` and other programs that run something else each time, only the process with the window goes. An app that runs as administrator has no `End task`, because Windows does not let the dock end it. What an app cannot do is not in its menu: a Store app has neither `Run as administrator` nor `Open file location`.
+  - **Safe `End task` (2-Click Red Confirm) & Full Dock Context Menu:** Dock right-click menu adds `New window`, `Run as administrator` (desktop apps), `Open file location`, and **`End task`** (2-click `#FF453A` confirmation; natively terminates the app + background/helper processes of the same executable/package via Win32 `TerminateProcess` with zero CMD flash). Strictly excluded for `explorer.exe`, `ApplicationFrameHost.exe`, `garast.exe`, and host browsers of PWAs (ending a PWA closes only that PWA). `36` system programs that Windows or all apps need are never offered and never ended. Of `python.exe`, `cmd.exe`, `java.exe` and other programs that run something else each time, only the process with the window goes. An app that runs as administrator has no `End task`, because Windows does not let the dock end it. What an app cannot do is not in its menu: a Store app has neither `Run as administrator` nor `Open file location`.
   - **Dockbar Daily Ergonomics:** Middle-click app icon = **New window**; scroll-wheel over dock `Controls` (Volume/Control Island) = adjust volume (`±2%` + Glass OSD); middle-click `Controls` = 1-click **Mute/Unmute**; multi-window indicator dots (1–3 crisp dots beneath icons with multiple open windows). The pill comes for wheel and middle click also with `show_hardware_osd = false`, because nothing else would show the new volume. Turning up ends a mute, turning down does not.
 - **FR-3.13 (Phase 3D): Glass App Launcher Upgrade — Right-Click Context Menu & Split-Pane Categorized Search:**
   - **Right-click anywhere in Launcher (Grid or Search):** Opens Clear Liquid Glass context menu (`Open`, `Pin/Unpin to dock` live without closing Launcher, `Run as administrator`, `Open file location`, `App settings`, `Copy path`). `Shift+F10` and the menu key open it as well.
@@ -207,7 +207,7 @@ Every Phase 3 feature is **opt-in / event-driven** so idle overhead remains `0.0
 - **FR-3.14 (Phase 3D): Clipboard Hub Upgrade — Explicit Copy Button + Toast, `+` Saved Notes, Search & Persistent Pinned Clips (Text + Images):**
   - **Explicit Copy Button (`[ Copy | Pin | Delete ]`):** Clicking the row body in `Clipboard` tab selects/highlights the row without accidentally copying/pasting. Clicking the explicit **`Copy`** icon button (or pressing `Enter`/`Ctrl+C`) **copies ONLY** (never force-pastes on the `Clipboard` tab), closes the popover, and displays a brief Clear Glass OSD toast (`"Copied"` / `"Image copied"`, `1.1 s`, also with `show_hardware_osd = false`). `Ctrl+C` belongs to the hub only while this tab is open. Tabs `Emoji`, `Kaomoji`, and `Symbols` continue 1-click auto-paste when `clipboard_auto_paste = true`.
   - **Search Bar & `+` Quick Note Composer:** Inline search bar filters clipboard history & notes live; clicking **`+`** opens an inline glass note input that saves a new **Pinned** text note directly into the Clipboard tab (`Enter` or `Save`; `Escape` forgets it). A note that was pasted with several lines keeps them. The search ignores upper and lower case, and finds pictures by `picture`, `image`, `screenshot` or `gambar` and by their size. The pane is only as high as its rows need.
-  - **Persistent Pinned Clips (Texts, `+` Notes & Pinned Images):** All **Pinned** items (including pinned screenshots/images stored as lossless WIC PNGs in `%APPDATA%\rust-dock\clipboard_pins\`, indexed in atomic `clipboard_pins.json`, both encrypted since Phase 4, see FR-4.4) survive restarts and are immediately deleted from disk on Unpin/Delete/Clear. All **unpinned** auto-captured clips stay **100% RAM-only** (`PrivateText` volatile wipe, all 4 password-manager privacy guards enforced BEFORE reading text or image).
+  - **Persistent Pinned Clips (Texts, `+` Notes & Pinned Images):** All **Pinned** items (including pinned screenshots/images stored as lossless WIC PNGs in `%APPDATA%\garast\clipboard_pins\`, indexed in atomic `clipboard_pins.json`, both encrypted since Phase 4, see FR-4.4) survive restarts and are immediately deleted from disk on Unpin/Delete/Clear. All **unpinned** auto-captured clips stay **100% RAM-only** (`PrivateText` volatile wipe, all 4 password-manager privacy guards enforced BEFORE reading text or image).
   - **What a pin means:** A pin is on the disk, so the settings say what stays. In Phase 3D it was plain text in the profile of the user; since Phase 4 only their Windows account can read it. Pins have limits of their own (`100` texts with `1.9 MB`, `20` pictures with `24 MB` before they become PNG) and take no room from the history. A pinned picture leaves the memory as soon as it has its file. `Clear` first removes only what has no pin, asks `Clear pins?` in red, and takes the pins with a second click. Switching the history off (`enable_clipboard_history = false`) keeps them on the disk.
 - **FR-4.1 (Phase 4): Glass `Alt+Tab` Live Switcher (`replace_alt_tab = false` opt-in):**
   - Clear Liquid Glass centered live-thumbnail switcher (`y >= top_clearance_dip`, lazy GPU dropped on close = `0 MB` idle, adaptive Light/Dark ink) using real **`DwmRegisterThumbnail`** previews, app icons, window titles, active specular selection ring, keyboard (`Tab`/`Shift+Tab`/Arrows) & mouse navigation, and inline close (`×`/`Delete`).
@@ -222,12 +222,12 @@ Every Phase 3 feature is **opt-in / event-driven** so idle overhead remains `0.0
   - Each name, symbol and field has the ink of its own place (dark above white windows, light above dark ones), because several windows are behind the pane at once.
 - **FR-4.3 (Phase 4): Liquid-Glass Minimize & Restore ("Genie / Suck-In") Animation (`minimize_animation = true`, Settings → Dock):**
   - Animates windows smoothly into (and back out of) the exact `(x, y)` center of their dockbar app icon via a `~260–280 ms` 60 FPS GPU-accelerated curved Liquid-Glass funnel warp + subtle spring catch-bounce on the dock icon (`0 MB` idle GPU/RAM once finished; graceful frosted glass card fallback for DRM/Admin windows; automatically skipped during fullscreen apps or Energy Saver).
-  - Temporarily sets `SPI_SETANIMATION` (`iMinAnimate = 0`) while active to prevent double minimize animations, with crash-safe restoration of the user's original `iMinAnimate` value on exit, toggle OFF, panic, AND via the detached watchdog (`rust-dock-watchdog.exe`).
+  - Temporarily sets `SPI_SETANIMATION` (`iMinAnimate = 0`) while active to prevent double minimize animations, with crash-safe restoration of the user's original `iMinAnimate` value on exit, toggle OFF, panic, AND via the detached watchdog (`garast-watchdog.exe`).
   - **What is on the screen:** `0.27 s` into the icon and `0.24 s` out of it. There is no moment without the window before its picture is there: a click on the dock waits for the picture, and with a click on `—` the picture is above the window while the button is still down. A window that goes without such a warning (a tap on a touchpad, a shortcut, a button that an app draws itself) joins the stream on its way, about `0.1 s` later.
   - A click in the middle of the way turns the window around. Several windows at once (`Win+D`) go as Windows does it.
   - **One switch for two things:** Windows has only `iMinAnimate` for minimizing and maximizing. While the dock animates, a window that is maximized is at its place at once.
 - **FR-4.4 (Phase 4): Instant Shutdown & Windows DPAPI Pin Protection:**
-  - Gives `IconWorker` bounded shutdown patience (`~150 ms`) so exiting or restarting `rust-dock` completes consistently in `< 200 ms`. All threads without anything to finish share `40 ms` at an exit, because several of them could be slow at once. What saves something, or gives something back to Windows, is always waited for. The dock is out of sight at once, also when a busy disk keeps the process for longer.
+  - Gives `IconWorker` bounded shutdown patience (`~150 ms`) so exiting or restarting `Garast` completes consistently in `< 200 ms`. All threads without anything to finish share `40 ms` at an exit, because several of them could be slow at once. What saves something, or gives something back to Windows, is always waited for. The dock is out of sight at once, also when a busy disk keeps the process for longer.
   - Encrypts `clipboard_pins.json` at rest using native Win32 **DPAPI (`CryptProtectData` / `CryptUnprotectData`, zero new crates)** scoped to the current Windows user, transparently migrating existing plain Phase 3D pin files without losing user pins. The pictures are encrypted as well, and the files of Phase 3D at the first start instead of the next change.
 - **Future options** include sparse MSIX registration for notifications and subtle optical refraction.
 
@@ -279,3 +279,16 @@ Every Phase 3 feature is **opt-in / event-driven** so idle overhead remains `0.0
 - **39 · Overview.** Visible frames and minimized app icons provide origins. The live pictures travel with their cards. Filtering keeps the identities of survivors. Selecting a window returns its card before activation. Closing releases the stage, thumbnails and shadow.
 
 Smooth motion defaults on. With reduced motion or Energy Saver, the same controls, hit targets and results remain available. No animation creates an idle polling loop. Measure an idle dock separately from periodic network sampling.
+
+## Phase 7 · Garast 1.0.0
+
+| Surface | Centered (default) | Follow module |
+| --- | --- | --- |
+| Launcher, Power Menu, Project, Clipboard, Switcher, Overview | Primary monitor midpoint | Primary monitor midpoint |
+| Control Center | Midpoint | Invoking Controls, Battery or NetSpeed module |
+| Calendar | Midpoint | Clock |
+| Preview and app menu | App icon | App icon |
+
+All invocation paths share the same position and bloom origin. A missing module falls back to center. Settings → Dock → Panel position persists `panel_alignment`.
+
+First launch preserves custom layouts, app pins, Energy Saver state and DPAPI-protected clipboard pins. Keep the previous profile as a backup. Preserve an existing Garast profile and an existing Garast startup command. File Explorer, Settings and the tray must use the same prism and capsule silhouette. Public release artifacts include an MIT license, an audit guide, contribution instructions and Windows CI. See the [implementation plan](IMPLEMENTATION_PLAN.md).

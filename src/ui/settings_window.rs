@@ -173,7 +173,13 @@ const KNOB: f32 = 18.0;
 const VALUE_WIDTH: f32 = 54.0;
 const FIELD_HEIGHT: f32 = 30.0;
 const FIELD_RADIUS: f32 = 9.0;
-const SEGMENT_WIDTH: f32 = 86.0;
+fn segment_width(pick: Pick) -> f32 {
+    if pick == Pick::Panel {
+        104.
+    } else {
+        86.
+    }
+}
 const SWATCH: f32 = 22.0;
 const SWATCH_PITCH: f32 = 30.0;
 const HEX_WIDTH: f32 = 84.0;
@@ -254,6 +260,7 @@ impl Layout {
             for row in *card {
                 let height = match (row, note_lines(*row)) {
                     (Row::Layout, _) => 105.,
+                    (Row::Pick(Pick::Panel), _) => 66.,
                     (Row::Presets, _) => PRESET_HEIGHT,
                     (_, 0) => ROW,
                     (_, lines) => ROW_WITH_NOTE + (lines - 1) as f32 * NOTE_LINE,
@@ -324,8 +331,11 @@ impl Layout {
             Row::Pick(pick) => {
                 let count = pick.labels().len();
                 for index in 0..count {
-                    let right = right - (count - 1 - index) as f32 * SEGMENT_WIDTH;
-                    let segment = place(right, SEGMENT_WIDTH, FIELD_HEIGHT);
+                    let right = right - (count - 1 - index) as f32 * segment_width(pick);
+                    let mut segment = place(right, segment_width(pick), FIELD_HEIGHT);
+                    if pick == Pick::Panel {
+                        segment.y = area.y + 6.;
+                    }
                     add(Control::Option(pick, index), segment);
                 }
             }
@@ -497,7 +507,7 @@ impl Page {
     fn note(&self, row: Row) -> Option<(&'static str, bool)> {
         let text = match row {
             Row::Switch(Switch::HideTaskbar) if self.status.taskbar_hidden => {
-                "Hidden. A watchdog brings it back if rust-dock ever stops."
+                "Hidden. A watchdog brings it back if Garast ever stops."
             }
             Row::Switch(Switch::HideTaskbar) => {
                 "Visible. If you hide it, a watchdog can always bring it back."
@@ -1104,13 +1114,18 @@ impl Page {
     }
 
     fn draw_sidebar(&self, painter: &mut Painter) {
-        const VERSION: &str = concat!("rust-dock ", env!("CARGO_PKG_VERSION"));
+        const VERSION: &str = concat!("Garast ", env!("CARGO_PKG_VERSION"));
         let (side, ink) = (self.layout.sidebar, painter.ink);
         let sidebar = Layers::of(&ink).sidebar;
         painter.canvas.layer(&side, SIDE_RADIUS, &sidebar);
         let text = side.inset(SIDE_RADIUS, 0.0);
         let title = RectF::new(text.x, TITLE_TOP, text.w, TITLE_HEIGHT);
-        let version = RectF::new(text.x, side.bottom() - 28.0, text.w, 18.0);
+        let version = RectF::new(text.x + 19., side.bottom() - 28.0, text.w - 19., 18.0);
+        painter.canvas.symbol(
+            Symbol::Garast,
+            &RectF::new(text.x, version.y + 2., 14., 14.),
+            ink.secondary,
+        );
         for (text, line, style, color) in [
             ("Settings", title, TextStyle::Title, ink.primary),
             (VERSION, version, TextStyle::Caption, ink.secondary),
@@ -1203,6 +1218,9 @@ impl Page {
         } else {
             RectF::new(x, area.y, width, area.h)
         };
+        if row == Row::Pick(Pick::Panel) {
+            return (title, RectF::new(x, area.y + 39., area.w - 2. * PAD, 17.));
+        }
         (title, RectF::new(x, area.y + 31.0, width, 17.0))
     }
 
@@ -1680,7 +1698,7 @@ impl SettingsWindow {
         tab: Tab,
         config: &Config,
     ) -> Result<Self> {
-        let title = w!("rust-dock Settings");
+        let title = w!("Garast Settings");
         let window = OverlayWindow::dialog(Surface::Settings, title, queue.clone())?;
         let icon = WindowIcon::set(window.hwnd(), monitor.dpi)
             .map_err(|error| tracing::warn!(%error, "no icon for the settings"));
@@ -2554,7 +2572,7 @@ mod tests {
                 check(title_of(*row), TextStyle::Label, title.w);
                 if let Row::Pick(pick) = row {
                     for label in pick.labels() {
-                        check(label, TextStyle::Label, SEGMENT_WIDTH - 8.0);
+                        check(label, TextStyle::Label, segment_width(*pick) - 8.0);
                     }
                 }
                 let mut notes = vec![page.note(*row)];

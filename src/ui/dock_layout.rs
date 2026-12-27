@@ -701,6 +701,34 @@ pub fn resting_bounds(state: &DockState, frame: &DockFrame, viewport: (f32, f32)
         .unwrap_or(row.pill)
 }
 
+/// Resolve both the panel center and the bloom pivot in monitor DIPs.
+/// App menus keep the supplied resting icon center regardless of panel policy.
+pub fn popover_anchor(
+    popover: &Popover,
+    alignment: crate::config::PanelAlignment,
+    viewport_w: f32,
+    app_x: f32,
+    trigger: Option<DockTarget>,
+    center_of: impl FnOnce(DockTarget) -> Option<f32>,
+) -> f32 {
+    let middle = viewport_w / 2.;
+    let target = match popover {
+        Popover::Preview(_) | Popover::AppMenu(_) => return app_x,
+        Popover::Launcher
+        | Popover::PowerMenu
+        | Popover::Project
+        | Popover::Clipboard
+        | Popover::Switcher
+        | Popover::Overview => return middle,
+        Popover::ControlCenter => trigger.unwrap_or(DockTarget::Controls),
+        Popover::Calendar => DockTarget::Clock,
+    };
+    match alignment {
+        crate::config::PanelAlignment::Centered => middle,
+        crate::config::PanelAlignment::Follow => center_of(target).unwrap_or(middle),
+    }
+}
+
 /// Where the bottom edge of a popover goes: close to the pill. Only a preview
 /// leaves room for the largest icon, because the pointer is on its app.
 pub fn popover_bottom(
@@ -2519,5 +2547,46 @@ mod tests {
             r.tick(0.016);
         }
         assert!(!r.tick(0.016));
+    }
+
+    #[test]
+    fn popover_anchors_respect_the_panel_policy_and_app_identity() {
+        use crate::config::PanelAlignment::{Centered, Follow};
+        for (left, right) in [(18., 1902.), (1902., 18.)] {
+            for alignment in [Centered, Follow] {
+                let anchor = |p, origin| {
+                    popover_anchor(&p, alignment, 1920., 123., origin, |t| {
+                        Some(match t {
+                            DockTarget::Launcher | DockTarget::Controls => left,
+                            DockTarget::Clock | DockTarget::NetSpeed | DockTarget::Battery => right,
+                            _ => unreachable!(),
+                        })
+                    })
+                };
+                for p in [
+                    Popover::Launcher,
+                    Popover::PowerMenu,
+                    Popover::Switcher,
+                    Popover::Overview,
+                    Popover::Project,
+                    Popover::Clipboard,
+                ] {
+                    assert_eq!(anchor(p, None), 960.);
+                }
+                for p in [Popover::Preview("a".into()), Popover::AppMenu("b".into())] {
+                    assert_eq!(anchor(p, None), 123.);
+                }
+                let panel = |x| if alignment == Follow { x } else { 960. };
+                assert_eq!(anchor(Popover::Calendar, None), panel(right));
+                assert_eq!(anchor(Popover::ControlCenter, None), panel(left));
+                for t in [DockTarget::Battery, DockTarget::NetSpeed] {
+                    assert_eq!(anchor(Popover::ControlCenter, Some(t)), panel(right));
+                }
+                assert_eq!(
+                    popover_anchor(&Popover::Calendar, alignment, 1920., 12., None, |_| None),
+                    960.
+                );
+            }
+        }
     }
 }

@@ -1,8 +1,8 @@
-# Implementation Plan — `rust-dock`
+# Implementation Plan — `Garast`
 
-> **For AI Agents & Developers:** Execute sequentially task-by-task on a local feature branch (e.g., `feat/phase2-unified-glass`) using strict TDD (RED -> GREEN -> `cargo fmt --check` -> `cargo clippy --all-targets -- -D warnings` -> `cargo build --release`). **Do NOT run `git commit` or `git push`** — leave verified changes in the working tree on the feature branch for the lead reviewer to audit, commit, and push. Read `AGENTS.md`, `PRD.md`, `ARCHITECTURE.md`, and `DESIGN_SYSTEM.md` before writing code.
+> **For AI Agents & Developers:** Execute sequentially task-by-task on a local feature branch (e.g., `feat/phase7-garast-rebrand-and-anchoring`) using strict TDD (RED -> GREEN -> `cargo fmt --check` -> `cargo clippy --all-targets -- -D warnings` -> `cargo build --release`). **Do NOT run `git commit` or `git push`** — leave verified changes in the working tree on the feature branch for the lead reviewer to audit, commit, and push. Read [`AGENTS.md`](../AGENTS.md), [PRD.md](PRD.md), [ARCHITECTURE.md](ARCHITECTURE.md), and [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) before writing code.
 
-**Repository Root:** `D:\rust-dock`  
+**Repository root** is the directory containing `Cargo.toml`.
 **Toolchain:** Rust stable (`x86_64-pc-windows-msvc`), MSVC Build Tools 2022 + Windows 11 SDK (`10.0.26100.0`) — already installed on this machine.
 
 ---
@@ -66,7 +66,7 @@
 - **TDD Tests:** `project_hotkey` config parsing & default; `DisplayTopology` classification & error handling; `ProjectPopover` layout, hit-testing, keyboard navigation, and `y >= top_clearance_dip` clamping; `GlassMenu` 2-click confirm state machine (`Restart`/`Shut down` require 2 confirmations, `Lock`/`Sleep`/`Sign out` stay 1-click, hover/selection change or close disarms).
 
 ### Task 13: Phase 2 End-to-End Integration, Memory Audit & Visual Verification
-- **Files:** `src/main.rs`, docs sync (`README.md`, `ARCHITECTURE.md`, `DESIGN_SYSTEM.md`, `PRD.md`, `IMPLEMENTATION_PLAN.md`)
+- **Files:** `src/main.rs`, docs sync ([`README.md`](../README.md), [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md), [PRD.md](PRD.md), [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md))
 - **Requirements:**
   - Run all 4 Cargo gates: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo build --release` (`< 3.5 MB`).
   - **Live Verification (Windows 11 26H2, 1920×1200):**
@@ -86,7 +86,7 @@
 
 **Phase 3A+ status (Tasks 16.1–16.5): Completed on the feature branch (`616/616` tests, `1.39 MiB` binary).** New config keys: `launcher_search_files = true`, `intercept_win_key = false`. What was built differently from the text below, and why:
 - **16.2:** `System.Devices.Aep.BatteryLevel` does not exist, so the battery comes from the PnP property of the device. Windows lets a program connect and disconnect audio devices only; all others open `ms-settings:bluetooth`.
-- **16.3:** `EnumWindows` does not list the pop-up of Windows, `FindWindowExW` does. Hiding alone left it on the screen for one frame with about every twentieth key, so it is transparent as well while our pill is there. A guard thread does both (`ARCHITECTURE.md`, Rule 1).
+- **16.3:** `EnumWindows` does not list the pop-up of Windows, `FindWindowExW` does. Hiding alone left it on the screen for one frame with about every twentieth key, so it is transparent as well while our pill is there. A guard thread does both ([ARCHITECTURE.md](ARCHITECTURE.md), Rule 1).
 - **16.4:** The catalog has `132` entries. The file search takes up to `1,500` entries, because the three folders of the test PC alone hold about `1,320`. `Care Center` was in the index already; missing were the name of its maker (`acme care`) and two shortcuts beside the folder `Programs`.
 - **16.5:** The hook does not only rest while an app fills the screen, it is removed.
 - **Beyond the tasks:** Several messages are now drawn as one picture, because the launcher was up to `450 ms` behind quick typing. The guard of the pop-up starts again with Explorer.
@@ -112,7 +112,7 @@
   - If the user switches it off while the charge is below their own threshold, the threshold is `0` until the PC is plugged in. Otherwise Windows would start it again at once.
 - **17, battery:** Below `20%`, the whole symbol has the color, not only its charge. The tile for Energy Saver is hidden together with the battery on a PC that has none. The dock in the preview of the Settings does not show a battery.
 - **17, clock:** The calendar is `390 DIP` high, and the Settings window `648 DIP`, so that the new rows fit without scrolling.
-- **18:** The light is measured on strips beside the dock and above it, not behind it, and `WDA_EXCLUDEFROMCAPTURE` is not used (`ARCHITECTURE.md`, Rule 6). The dock also looks when the pointer reaches it, and a second and third time after each change. A window that ends exactly at the edge of the dock can therefore be judged wrongly, and another tab in the same browser window counts only when the pointer reaches the dock.
+- **18:** The light is measured on strips beside the dock and above it, not behind it, and `WDA_EXCLUDEFROMCAPTURE` is not used ([ARCHITECTURE.md](ARCHITECTURE.md), Rule 6). The dock also looks when the pointer reaches it, and a second and third time after each change. A window that ends exactly at the edge of the dock can therefore be judged wrongly, and another tab in the same browser window counts only when the pointer reaches the dock.
 - **19.1:** It is in `platform/drag_drop.rs` (there is no `drop_target.rs`). Documents and folders have the whole width of an icon and not only its middle, because documents cannot be pinned, so the gaps have no use for them.
 - **20, clipboard:** `Clipboard Viewer Ignore` with spaces, as KeePass writes it, counts as well as the name without them. A text above `256 KB` is not kept at all. Only what is marked can be left out: many password managers that run as an extension of a browser cannot mark what they copy. The scrolling list of the pages moved to `ui/list.rs` and is used by both.
 - **20, eyedropper:** The loupe stands beside the pointer and is hidden for the last look, instead of `WDA_EXCLUDEFROMCAPTURE`. So it can be seen in recordings. The picked color also gets into the clipboard history, like every other text. The pill `Copied #0A84FF` also comes when `show_hardware_osd = false`.
@@ -142,7 +142,7 @@ Not tried on the real thing: everything that needs the battery to be in use (Ene
 - **21, loudness:** The loopback hears the music before the master volume. The height is therefore multiplied by the volume of Windows (`0.25 + 0.75 × volume`), and `0 %` counts as muted. The sound driver of the test PC levels music out before that. Its quiet songs are therefore not as low, and its loud ones not as high, as their files would make them.
 - **21, cost:** The process itself takes less than with the band of water (`78–172 ms` instead of `266–297 ms` CPU in 5 s, and nothing of the GPU instead of `1.2 %`). But `dwm.exe` has to blur the moving glass and its shadow anew `30` times in a second: `5.9–7.0 %` of the GPU instead of `2.4 %`, and `16–25 %` of one processor core instead of `7–14 %`. That is the price of real glass. Without music, nothing of it is left.
 - **22, sizes:** Every dot has whole pixels, so the capsule of `Pixel Matrix` is `25–31 DIP` high with the date and `35–38 DIP` without it (at `scale = 1.0`), depending on the scale and the DPI. It always fits into the `44 DIP` of an icon.
-- **22, width:** The room is that of the widest month and not of the current one, so that the dock does not move on the first day of a month either. The calendar stays open when its button changes the clock, although the dock below it gets another width. For that, the region of the dock is redrawn at once, and the dock is drawn three more times (`ARCHITECTURE.md`, Rule 1).
+- **22, width:** The room is that of the widest month and not of the current one, so that the dock does not move on the first day of a month either. The calendar stays open when its button changes the clock, although the dock below it gets another width. For that, the region of the dock is redrawn at once, and the dock is drawn three more times ([ARCHITECTURE.md](ARCHITECTURE.md), Rule 1).
 - **22 and 23, Settings:** The window is `708 DIP` high, so that the new rows fit without scrolling.
 - **23, a bug from Phase 3B:** The history opened the clipboard without a window. Windows then lets in every other program that does the same, and the copy that was being read got lost: about four of ten while two docks ran side by side. Now it has a window for that, and every copy arrived.
 - **23, pictures:** A screenshot of the whole screen has `9.2 MB` and would be above the limit of `8 MB`. Nearly always its alpha channel is not used, so it is kept with `24` bits (`6.9 MB`). With `12 MB` for all, there can be fewer than five pictures. If an app copies a text and a picture together, the text counts. The same picture is listed twice if it was copied once as `CF_DIB` and once as `CF_DIBV5`.
@@ -205,7 +205,7 @@ Not tried on the real thing: `End task` on a web app inside the browser of the u
 
 - **Task 24 (Phase 3D) — True PWA / Store Web-App Identity, Safe `End task`, Full Dock Context Menu & Quick Ergonomics (`platform/win_tracker.rs`, `core/dock_state.rs`, `platform/icons.rs`, `platform/launcher_index.rs`, `ui/glass_menu.rs`, `ui/compositor.rs`, `main.rs`):**
   - Promote distinct window `PKEY_AppUserModel_ID` + `PKEY_AppUserModel_Relaunch*` properties so Store Edge PWAs (`a Store web app`) and Brave/Chrome PWAs (`Study Notebook`, `Library`, `Portal`, `Firefox Private Browsing`) never merge into or show the host browser's icon/launch target; activate `family!app` AUMIDs via `IApplicationActivationManager::ActivateApplication`; filter `Uninstall *` / `\uninstall\` shortcuts & deduplicate Start Menu entries.
-  - Add `New window`, `Run as administrator` (desktop apps), `Open file location`, and 2-click red **`End task`** (native Win32 process/package termination including background processes, strictly blocking `explorer.exe`/`ApplicationFrameHost.exe`/`rust-dock.exe` and never killing a PWA's host browser) to dock app context menu + middle-click app icon = `New window`.
+  - Add `New window`, `Run as administrator` (desktop apps), `Open file location`, and 2-click red **`End task`** (native Win32 process/package termination including background processes, strictly blocking `explorer.exe`/`ApplicationFrameHost.exe`/`garast.exe` and never killing a PWA's host browser) to dock app context menu + middle-click app icon = `New window`.
   - Add scroll-wheel volume adjustment (`±2%` + Glass OSD) & middle-click mute toggle on dock `Controls` zone + multi-window indicator dots (1–3 crisp dots) beneath dock icons.
 - **Task 25 (Phase 3D) — Glass App Launcher Upgrade: Right-Click Context Menu & Split-Pane 2-Column Categorized Search (`core/launcher_state.rs`, `ui/launcher_popover.rs`, `ui/glass_menu.rs`, `main.rs`):**
   - Right-click context menu on every Launcher grid icon & search result (`Open`, live `Pin/Unpin to dock` without closing Launcher, `Run as administrator`, `Open file location`, `App settings`, `Copy path`).
@@ -213,7 +213,7 @@ Not tried on the real thing: `End task` on a web app inside the browser of the u
 - **Task 26 (Phase 3D) — Clipboard Hub Upgrade: Explicit Copy Button + Toast, `+` Quick Notes, Search & Persistent Pinned Clips (`core/clipboard_state.rs`, `platform/clipboard_store.rs`, `ui/clipboard_popover/history.rs`, `ui/clipboard_popover.rs`, `ui/hud_osd.rs`, `main.rs`):**
   - Explicit `[ Copy | Pin | Delete ]` buttons per row (clicking row body only selects); Copy button / `Enter` / `Ctrl+C` copies only + shows brief `"Copied"` / `"Image copied"` Glass OSD toast (Emoji/Kaomoji/Symbols keep 1-click auto-paste).
   - Add search bar + inline **`+`** note composer to `Clipboard` tab (saves immediately as pinned); adapt empty/short list height cleanly.
-  - Persist **all Pinned clips** (texts, `+` notes, and pinned images via lossless WIC PNG in `%APPDATA%\rust-dock\clipboard_pins\` + atomic `clipboard_pins.json`) across restarts, deleting PNG files immediately on Unpin/Delete/Clear, while keeping all unpinned history **100% RAM-only** with all 4 privacy guards.
+  - Persist **all Pinned clips** (texts, `+` notes, and pinned images via lossless WIC PNG in `%APPDATA%\garast\clipboard_pins\` + atomic `clipboard_pins.json`) across restarts, deleting PNG files immediately on Unpin/Delete/Clear, while keeping all unpinned history **100% RAM-only** with all 4 privacy guards.
 ---
 
 ### Phase 4 — Glass `Alt+Tab`, `Win+Tab` Mission Control & Liquid-Glass Minimize/Restore Physics *(Completed & Shipped on `main` — `1022/1022` tests, `1.90 MiB` binary)*
@@ -269,9 +269,9 @@ Not tried on the real thing: a locked PC and the question about an administrator
 - **Task 29 — Liquid-Glass Minimize & Restore ("Genie / Suck-In") Animation (`platform/anim_guard.rs`, `platform/taskbar.rs`, `ui/genie_window.rs`, `core/genie.rs`, `config.rs`, `main.rs`):**
   - Config `minimize_animation = true` (Settings → Dock; auto-disabled during fullscreen apps or Energy Saver).
   - GPU-accelerated curved Liquid-Glass funnel warp (`~260–280 ms`, 60 FPS) sucking minimizing windows (both dock-click minimize = 0-frame seamless AND titlebar `—` minimize via `EVENT_SYSTEM_MINIMIZESTART` using cached resting bounds + snapshot/live texture, with clean frosted-glass silhouette fallback for DRM/Admin windows) straight into the target dock icon's exact `(x, y)` center, plus subtle catch-bounce on the dock icon and **reverse "Flow Out" restore animation** on un-minimize (`0 MB` idle GPU/RAM once complete!).
-  - Crash-safe `SPI_SETANIMATION` (`iMinAnimate = 0`) guard extending `rust-dock-watchdog.exe` so the user's original `iMinAnimate` is guaranteed restored on normal exit, toggle OFF, panic, or `taskkill /T /F`.
+  - Crash-safe `SPI_SETANIMATION` (`iMinAnimate = 0`) guard extending `garast-watchdog.exe` so the user's original `iMinAnimate` is guaranteed restored on normal exit, toggle OFF, panic, or `taskkill /T /F`.
 - **Task 30 — Instant Shutdown (`IconWorker` Bounded Patience) & Native DPAPI Pin Encryption (`platform/icons.rs`, `platform/clipboard_store.rs`):**
-  - Bound `IconWorker` drop wait (`~150 ms`) so exiting or restarting `rust-dock` completes cleanly in `< 200 ms` without hanging on slow shell icon COM calls.
+  - Bound `IconWorker` drop wait (`~150 ms`) so exiting or restarting `Garast` completes cleanly in `< 200 ms` without hanging on slow shell icon COM calls.
   - Encrypt `clipboard_pins.json` at rest via Win32 `CryptProtectData` / `CryptUnprotectData` (`0` extra crates, current-user scope) with seamless automatic read-migration of plain Phase 3D `clipboard_pins.json` files.
 
 ## Phase 5 · Tasks 31–34 · Shipped in `a4aa447`
@@ -283,7 +283,7 @@ Not tried on the real thing: a locked PC and the question about an administrator
 
 Use the offline Cargo gates and an isolated release directory. Record idle and connected resource measurements separately. Keep the installed dock and its watchdog running.
 
-## Phase 6 · Tasks 35–39 · Feature branch review
+## Phase 6 · Tasks 35–39 · Shipped in `bbd177d`
 
 | Task | Implementation | Regression checks |
 | --- | --- | --- |
@@ -294,3 +294,14 @@ Use the offline Cargo gates and an isolated release directory. Record idle and c
 | 39 | `overview_state`, `overview_window` and `window_cards` | Monitor clipping, origin fallback, retarget without jumping, return and reduced motion |
 
 For review, record Desktop Duplication sequences across an app boundary and during Overview entry. Check that the same host stays visible, the old picture disappears and the event loop sleeps after close. Keep the isolated release and live evidence under `target/phase6-release` and `target/live-verify/phase6`.
+
+## Phase 7 · Tasks 40–43 · Garast 1.0.0
+
+| Task | Changes | Review evidence |
+| --- | --- | --- |
+| 40 | Centralize placement and add Panel position in Dock | Both policies for every popover, moved modules, missing triggers and settings round-trip |
+| 41 | Rename package, native identifiers, data and startup entry | Isolated profiles, encrypted byte equality, ignored files, existing state, repeat launch and failed registry write |
+| 42 | Share the prism silhouette across executable, Settings and tray | WIC decode against renderer, theme inversion, window filtering, SVG and PE resources |
+| 43 | Move specifications here and add public review materials | Link checks, Windows CI, [audit guide](../SECURITY.md), [changelog](../CHANGELOG.md) and [contributor checklist](../CONTRIBUTING.md) |
+
+Use `target/phase7-release` for the release gate and `target/live-verify/phase7` for cropped synthetic captures and measurements. Never replace an installed executable during review.

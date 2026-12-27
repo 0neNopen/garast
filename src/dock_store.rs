@@ -1,4 +1,4 @@
-//! Machine-written pinned apps in `%APPDATA%\rust-dock\dock.json`.
+//! Machine-written pinned apps in `%APPDATA%\garast\dock.json`.
 
 use std::cell::Cell;
 use std::fs;

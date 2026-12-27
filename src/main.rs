@@ -20,102 +20,100 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE, WM_QUIT,
 };
 
-use rust_dock::config::{self, Config, WebSearch};
-use rust_dock::core::app_actions::{self, AppAction};
-use rust_dock::core::calendar::LocalTime;
-use rust_dock::core::clipboard_state::{ClipId, ClipImage, ClipKind, ClipboardState};
-use rust_dock::core::contrast::{surroundings, AutoInk, Film};
-use rust_dock::core::control_state::{Change, ControlState, Volume, VolumeWheel};
-use rust_dock::core::dock_layout_config as modules;
-use rust_dock::core::dock_state::{
+use garast::config::{self, Config, WebSearch};
+use garast::core::app_actions::{self, AppAction};
+use garast::core::calendar::LocalTime;
+use garast::core::clipboard_state::{ClipId, ClipImage, ClipKind, ClipboardState};
+use garast::core::contrast::{surroundings, AutoInk, Film};
+use garast::core::control_state::{Change, ControlState, Volume, VolumeWheel};
+use garast::core::dock_layout_config as modules;
+use garast::core::dock_state::{
     DockItem, DockPhase, DockState, DockTarget, Popover, RunningWindow, ICON_REST,
 };
-use rust_dock::core::drop_map::{DropIntent, DropMap};
-use rust_dock::core::end_task::plan as end_plan;
-use rust_dock::core::events::{
+use garast::core::drop_map::{DropIntent, DropMap};
+use garast::core::end_task::plan as end_plan;
+use garast::core::events::{
     AppEvent, Key, KeyPress, Shortcut, Surface, SwitchKey, TimerId, TrayCommand, UiAction, WinKey,
     WindowId,
 };
-use rust_dock::core::genie::{can_flow, Cue, Direction, Places};
-use rust_dock::core::geometry::{RectF, RectPx};
-use rust_dock::core::input_catalog::{self, Catalog};
-use rust_dock::core::mixer_state::{MixerChange, MixerState};
-use rust_dock::core::net_state::{self, Badge};
-use rust_dock::core::open_windows::{self, OpenWindow, Recent};
-use rust_dock::core::osd::{Notice, Notices, Outcome};
-use rust_dock::core::overview_state::OverviewState;
-use rust_dock::core::power_state::{Battery, PowerState};
-use rust_dock::core::settings_state::Tab;
-use rust_dock::core::spectrum::{Ripple, Stage};
-use rust_dock::core::switcher_state::{Moment, SwitcherState};
-use rust_dock::core::system_catalog::{Action, SystemEntry, RUN_DIALOG};
-use rust_dock::dock_store::{app_key, DockStore, PinnedApp};
-use rust_dock::platform::anim_guard::{self, AnimationGuard};
-use rust_dock::platform::audio_mixer::AudioMixer;
-use rust_dock::platform::audio_wave::AudioWave;
-use rust_dock::platform::backdrop::{Backdrop, Look, Seen};
-use rust_dock::platform::bluetooth_devices::{self, BluetoothDevices, Devices};
-use rust_dock::platform::clipboard;
-use rust_dock::platform::clipboard_history::{self, ClipboardWatch};
-use rust_dock::platform::clipboard_store::ClipboardStore;
-use rust_dock::platform::clock;
-use rust_dock::platform::display_project::DisplaySwitch;
-use rust_dock::platform::drag_drop::{resolve_pin, DropRegistration};
-use rust_dock::platform::end_task;
-use rust_dock::platform::flyout;
-use rust_dock::platform::fullscreen::{foreground_kind, probe_foreground, ForegroundKind};
-use rust_dock::platform::hand_off::{self, HandOff, Press};
-use rust_dock::platform::hotkeys::{self, KeyWatch, Shortcuts, Watched};
-use rust_dock::platform::icons::{IconRequest, IconWorker};
-use rust_dock::platform::launcher_index::{explorer_path, Installed, LauncherIndex};
-use rust_dock::platform::local_files::{FileList, LocalFiles};
-use rust_dock::platform::media::{Media, MediaCommand, MediaWatch};
-use rust_dock::platform::net_speed;
-use rust_dock::platform::open_with::open_with;
-use rust_dock::platform::power::{self, PowerWatch};
-use rust_dock::platform::power_vitals::{self, PowerVitals};
-use rust_dock::platform::system_controls::{
-    self, KeepAwake, SessionEnd, SystemControls, TrayAnchor,
-};
-use rust_dock::platform::taskbar::{self, TaskbarGuard};
-use rust_dock::platform::tray::{self, TrayIcon, TrayMenuState};
-use rust_dock::platform::wifi_scan::{self, Networks, Ssid, WifiScan};
-use rust_dock::platform::win_key::{is_alt_held, KeyHook, Offer};
-use rust_dock::platform::win_tracker::{self, WinEventHooks, WindowTracker};
-use rust_dock::platform::window::{
+use garast::core::genie::{can_flow, Cue, Direction, Places};
+use garast::core::geometry::{RectF, RectPx};
+use garast::core::input_catalog::{self, Catalog};
+use garast::core::mixer_state::{MixerChange, MixerState};
+use garast::core::net_state::{self, Badge};
+use garast::core::open_windows::{self, OpenWindow, Recent};
+use garast::core::osd::{Notice, Notices, Outcome};
+use garast::core::overview_state::OverviewState;
+use garast::core::power_state::{Battery, PowerState};
+use garast::core::settings_state::Tab;
+use garast::core::spectrum::{Ripple, Stage};
+use garast::core::switcher_state::{Moment, SwitcherState};
+use garast::core::system_catalog::{Action, SystemEntry, RUN_DIALOG};
+use garast::dock_store::{app_key, DockStore, PinnedApp};
+use garast::platform::anim_guard::{self, AnimationGuard};
+use garast::platform::audio_mixer::AudioMixer;
+use garast::platform::audio_wave::AudioWave;
+use garast::platform::backdrop::{Backdrop, Look, Seen};
+use garast::platform::bluetooth_devices::{self, BluetoothDevices, Devices};
+use garast::platform::clipboard;
+use garast::platform::clipboard_history::{self, ClipboardWatch};
+use garast::platform::clipboard_store::ClipboardStore;
+use garast::platform::clock;
+use garast::platform::display_project::DisplaySwitch;
+use garast::platform::drag_drop::{resolve_pin, DropRegistration};
+use garast::platform::end_task;
+use garast::platform::flyout;
+use garast::platform::fullscreen::{foreground_kind, probe_foreground, ForegroundKind};
+use garast::platform::hand_off::{self, HandOff, Press};
+use garast::platform::hotkeys::{self, KeyWatch, Shortcuts, Watched};
+use garast::platform::icons::{IconRequest, IconWorker};
+use garast::platform::launcher_index::{explorer_path, Installed, LauncherIndex};
+use garast::platform::local_files::{FileList, LocalFiles};
+use garast::platform::media::{Media, MediaCommand, MediaWatch};
+use garast::platform::net_speed;
+use garast::platform::open_with::open_with;
+use garast::platform::power::{self, PowerWatch};
+use garast::platform::power_vitals::{self, PowerVitals};
+use garast::platform::system_controls::{self, KeepAwake, SessionEnd, SystemControls, TrayAnchor};
+use garast::platform::taskbar::{self, TaskbarGuard};
+use garast::platform::tray::{self, TrayIcon, TrayMenuState};
+use garast::platform::wifi_scan::{self, Networks, Ssid, WifiScan};
+use garast::platform::win_key::{is_alt_held, KeyHook, Offer};
+use garast::platform::win_tracker::{self, WinEventHooks, WindowTracker};
+use garast::platform::window::{
     cursor_position, dock_canvas_rect, primary_monitor, EventQueue, MonitorInfo, OutsideClickWatch,
     OverlayWindow,
 };
-use rust_dock::platform::{
+use garast::platform::{
     trim_delay, trim_working_set, watchdog, window_id, worker, OleGuard, OwnedHandle, TRIM_SETTLE,
 };
-use rust_dock::ui::calendar_popover::{Button, CalendarPopover, ClockLook};
-use rust_dock::ui::clipboard_popover::{self, ClipboardPopover};
-use rust_dock::ui::clock_face::{DockClock, DockLook};
-use rust_dock::ui::compositor::{is_device_lost, GlassSurface, IslandContent, Renderer, TextStyle};
-use rust_dock::ui::control_center::{
+use garast::ui::calendar_popover::{Button, CalendarPopover, ClockLook};
+use garast::ui::clipboard_popover::{self, ClipboardPopover};
+use garast::ui::clock_face::{DockClock, DockLook};
+use garast::ui::compositor::{is_device_lost, GlassSurface, IslandContent, Renderer, TextStyle};
+use garast::ui::control_center::{
     island_symbols, Command, Content, Control, ControlCenter, ControlView, ARTWORK_KEY,
 };
-use rust_dock::ui::dock_layout::{
-    compute_dock_layout, popover_bottom, rest_centers, resting_bounds, wave as icon_sizes,
-    DockFrame, DockLayoutSnapshot, DockPose, IslandRoom,
+use garast::ui::dock_layout::{
+    compute_dock_layout, popover_anchor, popover_bottom, rest_centers, resting_bounds,
+    wave as icon_sizes, DockFrame, DockLayoutSnapshot, DockPose, IslandRoom,
 };
-use rust_dock::ui::dock_motion::{ModuleDrag, Reflow};
-use rust_dock::ui::eyedropper::Eyedropper;
-use rust_dock::ui::genie_window::{GenieWindow, Journey};
-use rust_dock::ui::glass_menu::{self, app_menu, power_menu, GlassMenu};
-use rust_dock::ui::hud_osd::HudOsd;
-use rust_dock::ui::launcher_popover::{self, LauncherPopover, Reaction, Subject};
-use rust_dock::ui::overview_window::{self, OverviewWindow};
-use rust_dock::ui::popover::{readable_scale, Placement, PopoverWindow};
-use rust_dock::ui::preview_popover::{PopoverHit, PreviewPopover};
-use rust_dock::ui::project_popover::{self, ProjectPopover};
-use rust_dock::ui::settings_window::{self, Sample, SettingsWindow};
-use rust_dock::ui::shadow::{Depth, PaneShadow, Shade};
-use rust_dock::ui::switcher_popover::{SwitcherPopover, Wish};
-use rust_dock::ui::theme::{self, GlassStyle};
-use rust_dock::ui::wave::{self, Room, Scene};
-use rust_dock::ui::wave_window::WaveWindow;
+use garast::ui::dock_motion::{ModuleDrag, Reflow};
+use garast::ui::eyedropper::Eyedropper;
+use garast::ui::genie_window::{GenieWindow, Journey};
+use garast::ui::glass_menu::{self, app_menu, power_menu, GlassMenu};
+use garast::ui::hud_osd::HudOsd;
+use garast::ui::launcher_popover::{self, LauncherPopover, Reaction, Subject};
+use garast::ui::overview_window::{self, OverviewWindow};
+use garast::ui::popover::{readable_scale, Placement, PopoverWindow};
+use garast::ui::preview_popover::{PopoverHit, PreviewPopover};
+use garast::ui::project_popover::{self, ProjectPopover};
+use garast::ui::settings_window::{self, Sample, SettingsWindow};
+use garast::ui::shadow::{Depth, PaneShadow, Shade};
+use garast::ui::switcher_popover::{SwitcherPopover, Wish};
+use garast::ui::theme::{self, GlassStyle};
+use garast::ui::wave::{self, Room, Scene};
+use garast::ui::wave_window::WaveWindow;
 
 const PREVIEW_INTENT_MS: u32 = 250;
 /// Long enough to cross the gap between an icon and its preview.
@@ -145,8 +143,7 @@ const POWER_SETTINGS: &str = "ms-settings:powersleep";
 fn acquire_single_instance() -> Option<OwnedHandle> {
     // SAFETY: the last error is read right after the call that sets it.
     unsafe {
-        let mutex =
-            OwnedHandle(CreateMutexW(None, false, w!("Local\\RustDockSingleInstance")).ok()?);
+        let mutex = OwnedHandle(CreateMutexW(None, false, w!("Local\\GarastSingleInstance")).ok()?);
         (GetLastError() != ERROR_ALREADY_EXISTS).then_some(mutex)
     }
 }
@@ -159,7 +156,7 @@ fn init_logging(config: &Config) {
     let file = OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join("rust-dock.log"));
+        .open(dir.join("garast.log"));
     if let Ok(file) = file {
         let _ = tracing_subscriber::fmt()
             .with_max_level(tracing::Level::DEBUG)
@@ -182,11 +179,28 @@ fn main() {
     let Some(_instance_guard) = acquire_single_instance() else {
         return;
     };
+    if let Some(root) = std::env::var_os("APPDATA") {
+        if let Err(error) = config::migrate_legacy(std::path::Path::new(&root)) {
+            // Do not create a default profile over an interrupted import.
+            use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
+            let message = windows::core::HSTRING::from(format!(
+                "Garast could not import your profile. Your original files are safe.\n\n{error}"
+            ));
+            // SAFETY: the message lives through this synchronous dialog.
+            unsafe {
+                let _ = MessageBoxW(None, &message, w!("Garast"), MB_ICONERROR);
+            }
+            std::process::exit(1);
+        }
+    }
     let config_path = config::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("config.toml");
     let config = Config::load(&config_path);
     init_logging(&config);
+    if let Err(error) = tray::migrate_autostart() {
+        tracing::warn!(%error, "could not migrate the startup entry");
+    }
 
     // Release builds abort on panic, so `Drop` does not run.
     let default_hook = std::panic::take_hook();
@@ -339,7 +353,7 @@ struct App {
     found: Found,
     /// The ink on the dock, on what is open above it, and on the pill for the keys. Each
     /// of them has something else behind its glass.
-    tones: rust_dock::ui::tones::DockTones,
+    tones: garast::ui::tones::DockTones,
     ink: AutoInk,
     popover_ink: AutoInk,
     osd_ink: AutoInk,
@@ -363,11 +377,11 @@ struct App {
     island: IslandContent,
     smooth: bool,
     layout: DockLayoutSnapshot,
-    capsule: rust_dock::core::animation::HoverCapsule,
-    reflection: rust_dock::core::animation::Reflection,
+    capsule: garast::core::animation::HoverCapsule,
+    reflection: garast::core::animation::Reflection,
     module_drag: Option<ModuleDrag>,
     reflow: Option<Reflow>,
-    lift: rust_dock::core::animation::Spring1D,
+    lift: garast::core::animation::Spring1D,
     center_origin: Option<DockTarget>,
     monitor: MonitorInfo,
     frame: DockFrame,
@@ -547,7 +561,7 @@ impl App {
             module_drag: None,
             reflow: None,
             center_origin: None,
-            lift: rust_dock::core::animation::Spring1D::new(0., 38., 0.002),
+            lift: garast::core::animation::Spring1D::new(0., 38., 0.002),
             layout: DockLayoutSnapshot::default(),
             icon_pixels: icon_pixels(&frame, &monitor),
             monitor,
@@ -897,7 +911,7 @@ impl App {
             r.apply(&mut self.layout);
         }
         if let Some(d) = &self.module_drag {
-            rust_dock::ui::dock_motion::lift(&mut self.layout, d, self.lift.value());
+            garast::ui::dock_motion::lift(&mut self.layout, d, self.lift.value());
         }
         let dpi = self.monitor.dpi_scale();
         let hover = self.state.hovered().filter(|t| {
@@ -913,8 +927,8 @@ impl App {
                 .iter()
                 .position(|g| g.contains(r.center_x(), r.center_y()))?;
             if target != DockTarget::Launcher {
-                let inset = (rust_dock::ui::theme::DOCK_CORNER_RADIUS
-                    - rust_dock::ui::theme::BUTTON_RADIUS)
+                let inset = (garast::ui::theme::DOCK_CORNER_RADIUS
+                    - garast::ui::theme::BUTTON_RADIUS)
                     * self.layout.scale;
                 r = r.inset(inset, inset);
             }
@@ -1360,6 +1374,7 @@ impl App {
     /// Changes the running dock. No window is created again, and what is open above
     /// the dock stays open unless the dock itself gets another shape.
     fn apply_config(&mut self, config: Config) {
+        let alignment_changed = self.config.panel_alignment != config.panel_alignment;
         let exclusions_changed = self.config.excluded_apps != config.excluded_apps;
         if self.config.top_clearance_dip != config.top_clearance_dip {
             self.close_popover();
@@ -1398,6 +1413,14 @@ impl App {
             self.frame = frame;
             self.reconcile();
             self.light_changed();
+        }
+        if alignment_changed
+            && matches!(
+                self.state.popover(),
+                Some(Popover::ControlCenter | Popover::Calendar)
+            )
+        {
+            self.sync_popover();
         }
         self.render_popover();
         self.dirty = true;
@@ -2039,7 +2062,7 @@ impl App {
                     self.window.capture_pointer();
                 }
                 if let Some(target) = target {
-                    if rust_dock::platform::window::alt_pressed() {
+                    if garast::platform::window::alt_pressed() {
                         if let Some(drag) = ModuleDrag::start(&self.config, &self.layout, target, x)
                         {
                             self.close_popover();
@@ -2773,7 +2796,7 @@ impl App {
                         } else {
                             win_tracker::visible_frame(w.id)
                         };
-                        let r = rust_dock::core::overview_state::origin(
+                        let r = garast::core::overview_state::origin(
                             rect,
                             self.monitor.bounds,
                             self.monitor.dpi_scale(),
@@ -2945,15 +2968,14 @@ impl App {
     fn popover_place(&self, popover: &Popover, anchor_x: f32) -> Placement {
         let dpi = self.monitor.dpi_scale();
         let canvas_top = self.canvas.top - self.monitor.bounds.top;
-        let target = match popover {
-            Popover::Calendar => Some(DockTarget::Clock),
-            Popover::Launcher | Popover::PowerMenu => Some(DockTarget::Launcher),
-            Popover::ControlCenter => Some(self.center_origin.unwrap_or(DockTarget::Controls)),
-            _ => None,
-        };
-        let anchor_x = target
-            .and_then(|t| self.layout.target_rect(t))
-            .map_or(anchor_x, |r| r.center_x());
+        let anchor_x = popover_anchor(
+            popover,
+            self.config.panel_alignment,
+            self.viewport().0,
+            anchor_x,
+            self.center_origin,
+            |target| self.layout.target_rect(target).map(|r| r.center_x()),
+        );
         let bottom = popover_bottom(&self.state, &self.frame, self.viewport(), popover);
         Placement {
             top_clearance_dip: self.config.top_clearance_dip,
@@ -3411,9 +3433,8 @@ impl App {
             &self.keep_awake,
             &self.found,
         );
-        if let Some(zone) = self.center_origin.and_then(|t| self.layout.target_rect(t)) {
-            self.control_center.reanchor(zone.center_x());
-        }
+        let place = self.popover_place(&Popover::ControlCenter, self.viewport().0 / 2.);
+        self.control_center.reanchor(place.anchor_x);
         tracing::debug!(?view, "the Control Center turns");
         let turned = self.control_center.turn_to(view, &self.renderer, &content);
         self.sync_vitals();
@@ -3881,6 +3902,7 @@ impl App {
                 if let Some(settings) = &self.settings {
                     settings.activate();
                 }
+                self.refresh_windows(true);
             }
             Err(error) => self.recover_from(&error),
         }
@@ -3891,6 +3913,7 @@ impl App {
         if self.settings.take().is_none() {
             return;
         }
+        self.refresh_windows(true);
         self.save_config();
         self.sync_shortcuts();
         self.state.set_held(false);
@@ -4090,13 +4113,19 @@ impl App {
                     return Ok(());
                 };
                 let item = &self.state.items()[index];
-                let actions = app_actions::on_dock(item, may_end(item));
+                let settings = self.settings.as_ref().is_some_and(|settings| {
+                    item.windows
+                        .iter()
+                        .any(|w| w.id == window_id(settings.hwnd()))
+                });
+                let actions = if settings {
+                    vec![AppAction::CloseWindows(1)]
+                } else {
+                    app_actions::on_dock(item, may_end(item))
+                };
                 (self.rest_centers()[index], app_menu(&actions))
             }
-            _ => {
-                let button = self.layout.launcher.unwrap_or(self.layout.pill);
-                (button.center_x(), power_menu())
-            }
+            _ => (self.viewport().0 / 2., power_menu()),
         };
         let place = self.popover_place(menu, anchor_x);
         self.menu.show(&self.renderer, &place, None, entries)

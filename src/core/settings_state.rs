@@ -227,8 +227,8 @@ impl Switch {
     /// What is written below the title, in one or two smaller lines.
     pub fn note(self) -> Option<&'static str> {
         match self {
-            Self::HideTaskbar => Some("A watchdog brings it back if rust-dock ever stops."),
-            Self::DebugLog => Some("Writes rust-dock.log from the next start on."),
+            Self::HideTaskbar => Some("A watchdog brings it back if Garast ever stops."),
+            Self::DebugLog => Some("Writes garast.log from the next start on."),
             Self::AdaptiveContrast => {
                 Some("Auto turns dark above bright windows, and light above dark ones.")
             }
@@ -390,6 +390,7 @@ impl Slider {
 pub enum Pick {
     Visibility,
     Island,
+    Panel,
     Ink,
     WebSearch,
     ClockStyle,
@@ -410,7 +411,8 @@ fn choose<T: Choice>(setting: &mut T, index: usize) {
 }
 
 impl Pick {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
+        Self::Panel,
         Self::Visibility,
         Self::Island,
         Self::Ink,
@@ -423,6 +425,7 @@ impl Pick {
     pub fn title(self) -> &'static str {
         match self {
             Self::Visibility => "Visibility",
+            Self::Panel => "Panel position",
             Self::Island => "Control island",
             Self::Ink => "Text and icons",
             Self::WebSearch => "Search the web with",
@@ -436,6 +439,7 @@ impl Pick {
     pub fn labels(self) -> &'static [&'static str] {
         match self {
             Self::Visibility => &["Dodge", "Auto-Hide", "Always"],
+            Self::Panel => &["Centered", "Follow module"],
             Self::Island => &["Attached", "Detached"],
             Self::Ink => &["Auto", "Dark", "Light"],
             Self::WebSearch => &["Google", "Bing", "DuckDuckGo", "Off"],
@@ -448,6 +452,7 @@ impl Pick {
     pub fn get(self, config: &Config) -> usize {
         match self {
             Self::Visibility => index_of::<VisibilityMode>(config.visibility_mode),
+            Self::Panel => index_of(config.panel_alignment),
             Self::Island => usize::from(
                 crate::core::dock_layout_config::order(config)
                     .contains(&crate::core::dock_layout_config::DockModuleToken::Gap),
@@ -464,6 +469,7 @@ impl Pick {
     pub fn set(self, config: &mut Config, index: usize) {
         match self {
             Self::Visibility => choose(&mut config.visibility_mode, index),
+            Self::Panel => choose(&mut config.panel_alignment, index),
             Self::Island => {
                 let mut style = config.control_pill_style;
                 choose(&mut style, index);
@@ -490,6 +496,9 @@ impl Pick {
                 crate::config::NetStyle::Compact => "Shows the busier direction.",
                 crate::config::NetStyle::PopoverOnly => "Only in Control Center.",
             },
+            Self::Panel => {
+                "Keeps Control Center and Calendar centered, or aligns them with their dock button."
+            }
             Self::NetUnit => return None,
             Self::ClockStyle => "Shown on the dock and in the calendar.",
             Self::Island | Self::Ink | Self::WebSearch => return None,
@@ -721,7 +730,7 @@ impl Tab {
             ],
             Self::Dock => &[
                 &[Row::Layout],
-                &[Row::Switch(Switch::Smooth)],
+                &[Row::Pick(Pick::Panel), Row::Switch(Switch::Smooth)],
                 &[Row::Pick(Pick::Visibility), Row::Pick(Pick::Island)],
                 &[
                     Row::Slider(Slider::Scale),
@@ -966,6 +975,11 @@ mod tests {
         assert_eq!(Pick::Visibility.labels(), ["Dodge", "Auto-Hide", "Always"]);
         assert_eq!(Pick::Ink.labels(), ["Auto", "Dark", "Light"]);
         assert_eq!(Pick::Island.labels(), ["Attached", "Detached"]);
+        assert_eq!(Pick::Panel.labels(), ["Centered", "Follow module"]);
+        let mut config = Config::parse("panel_alignment='unknown'").unwrap();
+        assert_eq!(Pick::Panel.get(&config), 0);
+        Pick::Panel.set(&mut config, 1);
+        assert_eq!(Config::parse("panel_alignment='follow'").unwrap(), config);
         let clocks = ["Clean", "Pixel Matrix", "Flip Glass"];
         assert_eq!(Pick::ClockStyle.labels(), clocks);
         // It is not only in the calendar any more.

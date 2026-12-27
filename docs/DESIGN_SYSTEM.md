@@ -1,4 +1,4 @@
-# Visual Design System — `rust-dock` (Anti-AI-Slop Clear Liquid Glass)
+# Visual Design System — `Garast` (Anti-AI-Slop Clear Liquid Glass)
 
 The dock uses neutral transparent surfaces, a bottom-centered row of applications and modular system controls. App icons and system states provide the color.
 
@@ -185,3 +185,9 @@ Test auto ink on a split background in attached and detached layouts. Each runni
 - Scale the hiding dock toward 96% at the bottom center. A popover starts at 93% scale and 10 DIPs below rest, with the same reveal driving its shadow. Live previews move between icons and crossfade pictures.
 - Overview cards start at their screen positions. Reveal title and close chrome after 35% of the flight. Filtering redirects surviving cards from their current frames. Selection returns faster than entry.
 - Use critically damped springs with exact rest values. Respect reduced motion, client-area animation preferences and Energy Saver. Verify stills on dark, bright and split backgrounds and inspect consecutive transition frames.
+
+## Phase 7 · Garast identity
+
+Use the [Refracted Glass Capsule](../assets/garast-logo.svg) on a 100-unit artboard. The 96-unit tile has 21-unit corners, a `#121620` to `#1E2536` slate field and a thin white upper reflection at 40% opacity. A diamond with a displaced ridge separates silver `#F5F7FA` and cool `#A7BED3` facets. Leave clear space above the 64-unit capsule. Keep the outline sharp without bloom or colored halos.
+
+Use the full tile for application surfaces. At tray sizes enlarge the silhouette and leave a transparent cut between facets. Use white on dark bars and black on light bars. In Settings draw a 14 DIP vector mark in secondary ink beside the version. Keep the picker note on a separate line. Centered panels rise from their own bottom midpoint even when their buttons sit at a screen edge.

@@ -30,8 +30,8 @@ use crate::config;
 const WATCH_FLAG: &str = "--taskbar-watchdog";
 const SPAWN_FLAG: &str = "--taskbar-watchdog-spawn";
 /// The watchdog runs from a copy with its own name, so that ending every
-/// `rust-dock` process by name does not end the watchdog as well.
-const WATCHDOG_IMAGE: &str = "rust-dock-watchdog.exe";
+/// `garast` process by name does not end the watchdog as well.
+const WATCHDOG_IMAGE: &str = "garast-watchdog.exe";
 const READY_TIMEOUT_MS: u32 = 3000;
 /// How long an exiting dock waits for its watchdog.
 const EXIT_TIMEOUT_MS: u32 = 500;
@@ -123,7 +123,7 @@ fn spawn_detached(dock: u32) -> io::Result<u32> {
 }
 
 fn event_name(purpose: &str, dock: u32) -> HSTRING {
-    HSTRING::from(format!("Local\\RustDockWatchdog{purpose}-{dock}"))
+    HSTRING::from(format!("Local\\GarastWatchdog{purpose}-{dock}"))
 }
 
 /// Waits until the dock is gone or dismisses the watchdog. Returns what is left
@@ -145,7 +145,9 @@ fn watch(dock: u32) -> Option<Vec<Duty>> {
             return Some(Vec::new());
         };
         // Nothing but the wait is left, so the startup pages can go.
-        trim_working_set();
+        if !cfg!(test) {
+            trim_working_set();
+        }
         let _ = SetEvent(ready.0);
         drop(ready);
         if WaitForMultipleObjects(&[stop.0, process.0], false, INFINITE) == WAIT_OBJECT_0 {
@@ -273,9 +275,9 @@ fn watchdog_image() -> io::Result<PathBuf> {
     match fs::create_dir_all(&dir).and_then(|()| refresh_copy(&own, &image)) {
         Ok(()) => Ok(image),
         // An outdated copy must not run. This executable works as well, only
-        // ending every `rust-dock` by name would then include the watchdog.
+        // ending every `garast` by name would then include the watchdog.
         Err(error) => {
-            tracing::warn!(%error, "cannot update the watchdog copy, using rust-dock.exe");
+            tracing::warn!(%error, "cannot update the watchdog copy, using garast.exe");
             Ok(own)
         }
     }
@@ -330,6 +332,39 @@ mod tests {
     #[test]
     fn a_missing_dock_is_reported_at_once_and_has_changed_nothing() {
         assert_eq!(watch(0), Some(Vec::new()));
+    }
+
+    #[test]
+    fn forced_exit_reports_only_outstanding_duties_without_touching_windows() {
+        let mut child = Command::new("cmd.exe")
+            .args(["/d", "/c", "pause"])
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let dock = child.id();
+        // SAFETY: the observer holds its own handles. No duty is fulfilled in this test.
+        unsafe {
+            let event = |name| {
+                OwnedHandle(CreateEventW(None, true, false, &event_name(name, dock)).unwrap())
+            };
+            let ready = event("Ready");
+            let _stop = event("Stop");
+            let taskbar = event("Taskbar");
+            let animation = event("Animation");
+            let observer = std::thread::spawn(move || watch(dock));
+            assert_eq!(
+                WaitForSingleObject(ready.0, READY_TIMEOUT_MS),
+                WAIT_OBJECT_0
+            );
+            SetEvent(taskbar.0).unwrap();
+            SetEvent(animation.0).unwrap();
+            ResetEvent(taskbar.0).unwrap();
+            child.kill().unwrap();
+            child.wait().unwrap();
+            assert_eq!(observer.join().unwrap(), Some(vec![Duty::Animation]));
+        }
     }
 
     #[test]

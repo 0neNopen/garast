@@ -413,11 +413,11 @@ mod tests {
     struct Fake(HWND);
 
     impl Fake {
-        const CLASS: PCWSTR = w!("RustDockFakeFlyout");
+        const CLASS: PCWSTR = w!("GarastFakeFlyout");
 
         fn host() -> Host {
             Host {
-                class: "RustDockFakeFlyout",
+                class: "GarastFakeFlyout",
                 // SAFETY: no preconditions.
                 process: unsafe { GetCurrentProcessId() },
             }

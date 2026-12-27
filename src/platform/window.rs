@@ -83,7 +83,7 @@ pub const WIN_EVENT_MINIMIZED: u32 = 32;
 pub const WIN_EVENT_PRESSED: u32 = 64;
 pub const WIN_EVENT_LET_GO: u32 = 128;
 
-const CLASS_NAME: PCWSTR = w!("RustDockOverlay");
+const CLASS_NAME: PCWSTR = w!("GarastOverlay");
 /// The shell looks for this property, see `ITaskbarList2::MarkFullscreenWindow`.
 const NOT_FULL_SCREEN: PCWSTR = w!("NonRudeHWND");
 
@@ -127,7 +127,7 @@ impl MonitorInfo {
 
     /// Whether the dock stands on a taskbar that is always visible.
     ///
-    /// A taskbar that rust-dock hides keeps its work area, so `taskbar_hidden`
+    /// A taskbar that Garast hides keeps its work area, so `taskbar_hidden`
     /// has to be known separately.
     pub fn has_taskbar_below(&self, taskbar_hidden: bool) -> bool {
         !taskbar_hidden && self.bounds.bottom - self.work.bottom >= TASKBAR_MIN_INSET
@@ -304,12 +304,12 @@ pub struct OverlayWindow {
 
 impl OverlayWindow {
     pub fn new(surface: Surface, queue: Rc<EventQueue>) -> Result<Self> {
-        Self::create(Some(surface), Kind::Overlay, w!("rust-dock"), queue)
+        Self::create(Some(surface), Kind::Overlay, w!("Garast"), queue)
     }
 
     /// A window that is typed into. It reports keys, text and the mouse wheel.
     pub fn with_focus(surface: Surface, queue: Rc<EventQueue>) -> Result<Self> {
-        Self::create(Some(surface), Kind::Typed, w!("rust-dock"), queue)
+        Self::create(Some(surface), Kind::Typed, w!("Garast"), queue)
     }
 
     /// An ordinary window of a fixed size, without a title bar. Windows gives it
@@ -333,7 +333,7 @@ impl OverlayWindow {
 
     /// A window that lets every click through, to windows of any process.
     pub fn click_through(queue: Rc<EventQueue>) -> Result<Self> {
-        Self::create(None, Kind::Overlay, w!("rust-dock"), queue)
+        Self::create(None, Kind::Overlay, w!("Garast"), queue)
     }
 
     fn create(
@@ -1075,7 +1075,7 @@ mod tests {
             };
             let bottom = |work, hidden| canvas(&with_work_bottom(work), hidden).bottom;
             assert_eq!(bottom(1152, false), 1152, "always visible");
-            assert_eq!(bottom(1152, true), 1200, "hidden by rust-dock");
+            assert_eq!(bottom(1152, true), 1200, "hidden by Garast");
             assert_eq!(bottom(1200, false), 1200, "auto-hidden");
             assert_eq!(bottom(1198, false), 1200, "auto-hidden, with its strip");
             let height = canvas(&with_work_bottom(1152), false).height();
