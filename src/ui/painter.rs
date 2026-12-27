@@ -150,7 +150,40 @@ impl<'a, 'b> Painter<'a, 'b> {
             .fill(&circle, circle.w / 2.0, faded(WHITE, share));
     }
 
-    /// The battery and, if there is room for it, its percentage: together in the middle.
+    /// Fixed slots for tabular numbers and vector arrows.
+    pub fn speed_badge(&mut self, room: &RectF, badge: crate::core::net_state::Badge) {
+        let compact = badge.style == crate::config::NetStyle::Compact;
+        let color = if badge.dim {
+            self.ink.quiet
+        } else {
+            self.ink.primary
+        };
+        let s = self.s;
+        let mut line = |up: bool, dy: f32| {
+            let arrow = if up { Symbol::Upload } else { Symbol::Download };
+            let bps = if up { badge.up } else { badge.down };
+            let y = room.center_y() + dy * s;
+            self.canvas
+                .symbol(arrow, &self.square(room.x + 6. * s, y, 12.), color);
+            let text = crate::core::net_state::rate(bps, badge.unit, compact);
+            let rect = RectF::new(room.x + 13. * s, y - 8. * s, room.w - 13. * s, 16. * s);
+            let style = if compact {
+                TextStyle::Label
+            } else {
+                TextStyle::Caption
+            };
+            self.canvas
+                .text(&text, &rect, style, TextAlign::Trailing, color);
+        };
+        if compact {
+            line(badge.up > badge.down, 0.);
+        } else {
+            line(false, -8.);
+            line(true, 8.);
+        }
+    }
+
+    /// The battery and its percentage share one centered group.
     pub fn battery_with_text(&mut self, room: &RectF, power: &Power, shows_percent: bool) {
         let Some(battery) = &power.battery else {
             return;

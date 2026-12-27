@@ -219,6 +219,8 @@ pub enum AppEvent {
     IconsReady,
     /// The workers behind the Control Center have a report.
     SystemChanged,
+    NetSpeed,
+    SessionLocked(bool),
     /// The charger was plugged in or out, the battery level changed, Windows begins or
     /// stops to save it, or the PC has woken up.
     PowerChanged,
@@ -282,6 +284,7 @@ pub enum UiAction {
     Toggle(Popover),
     /// The same for the page about the battery, which is a part of the Control Center.
     ToggleBattery,
+    ToggleNetwork,
     /// Switches the sound off, or on again.
     ToggleMute,
 }

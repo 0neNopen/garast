@@ -71,7 +71,7 @@ impl IAudioSessionNotification_Impl for AudioWatch_Impl {
 
 impl IAudioSessionEvents_Impl for AudioWatch_Impl {
     fn OnDisplayNameChanged(&self, _: &PCWSTR, _: *const GUID) -> Result<()> {
-        Ok(())
+        self.tell(AudioEvent::Apps)
     }
     fn OnIconPathChanged(&self, _: &PCWSTR, _: *const GUID) -> Result<()> {
         Ok(())

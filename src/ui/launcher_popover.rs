@@ -1286,7 +1286,7 @@ mod tests {
     }
 
     #[test]
-    fn the_launcher_stays_out_of_nusas_zone() {
+    fn the_launcher_stays_out_of_the_top_clearance() {
         for dpi in [96, 120, 144, 192] {
             for height in [1600, 1200, 1080, 900] {
                 for scale in [1.0, 1.4] {

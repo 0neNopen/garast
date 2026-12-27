@@ -76,6 +76,7 @@ pub enum DockTarget {
     /// The zones of the Mini Control & Status Island.
     Tray,
     Controls,
+    NetSpeed,
     Battery,
     Clock,
 }
@@ -87,6 +88,7 @@ enum Anchor {
     Launcher,
     Tray,
     Controls,
+    NetSpeed,
     Battery,
     Clock,
 }
@@ -181,6 +183,7 @@ pub struct DockState {
     battery_label: String,
     popover: Option<Popover>,
     /// The Control Center shows its page about the battery.
+    shows_network: bool,
     shows_battery: bool,
     menu_open: bool,
     held: bool,
@@ -210,6 +213,7 @@ impl DockState {
             label_done: false,
             battery_label: String::new(),
             popover: None,
+            shows_network: false,
             shows_battery: false,
             menu_open: false,
             held: false,
@@ -358,6 +362,7 @@ impl DockState {
             DockTarget::Launcher => Anchor::Launcher,
             DockTarget::Tray => Anchor::Tray,
             DockTarget::Controls => Anchor::Controls,
+            DockTarget::NetSpeed => Anchor::NetSpeed,
             DockTarget::Battery => Anchor::Battery,
             DockTarget::Clock => Anchor::Clock,
         })
@@ -369,6 +374,7 @@ impl DockState {
             Anchor::Launcher => DockTarget::Launcher,
             Anchor::Tray => DockTarget::Tray,
             Anchor::Controls => DockTarget::Controls,
+            Anchor::NetSpeed => DockTarget::NetSpeed,
             Anchor::Battery => DockTarget::Battery,
             Anchor::Clock => DockTarget::Clock,
         })
@@ -403,6 +409,7 @@ impl DockState {
             DockTarget::Launcher => "Launcher",
             DockTarget::Tray => "Hidden Icons",
             DockTarget::Controls => "Control Center",
+            DockTarget::NetSpeed => "Network speed",
             DockTarget::Battery => &self.battery_label,
             DockTarget::Clock => "Calendar",
         }
@@ -466,9 +473,11 @@ impl DockState {
                 app.can_start().then(|| UiAction::Launch(app.clone()))
             }
             DockTarget::Controls => Some(UiAction::ToggleMute),
-            DockTarget::Launcher | DockTarget::Tray | DockTarget::Battery | DockTarget::Clock => {
-                None
-            }
+            DockTarget::Launcher
+            | DockTarget::Tray
+            | DockTarget::NetSpeed
+            | DockTarget::Battery
+            | DockTarget::Clock => None,
         }
     }
 
@@ -480,9 +489,11 @@ impl DockState {
                 Some(Popover::AppMenu(item.app.id.clone()))
             }
             DockTarget::Launcher => Some(Popover::PowerMenu),
-            DockTarget::Tray | DockTarget::Controls | DockTarget::Battery | DockTarget::Clock => {
-                None
-            }
+            DockTarget::Tray
+            | DockTarget::Controls
+            | DockTarget::NetSpeed
+            | DockTarget::Battery
+            | DockTarget::Clock => None,
         }
     }
 
@@ -536,6 +547,7 @@ impl DockState {
                 DockTarget::Launcher => Some(UiAction::Toggle(Popover::Launcher)),
                 DockTarget::Tray => Some(UiAction::OpenTray),
                 DockTarget::Controls => Some(UiAction::Toggle(Popover::ControlCenter)),
+                DockTarget::NetSpeed => Some(UiAction::ToggleNetwork),
                 DockTarget::Battery => Some(UiAction::ToggleBattery),
                 DockTarget::Clock => Some(UiAction::Toggle(Popover::Calendar)),
             },
@@ -614,9 +626,14 @@ impl DockState {
     /// The button that belongs to what is open. It is lit for as long.
     pub fn opener(&self) -> Option<DockTarget> {
         match self.popover.as_ref()?.button()? {
+            DockTarget::Controls if self.shows_network => Some(DockTarget::NetSpeed),
             DockTarget::Controls if self.shows_battery => Some(DockTarget::Battery),
             button => Some(button),
         }
+    }
+
+    pub fn set_shows_network(&mut self, visible: bool) -> bool {
+        std::mem::replace(&mut self.shows_network, visible) != visible
     }
 
     /// Whether the Control Center shows its page about the battery, which has a button of
@@ -680,9 +697,10 @@ impl DockState {
     pub fn is_dismissed_by(&self, target: Option<DockTarget>) -> bool {
         match &self.popover {
             None | Some(Popover::Preview(_)) => false,
-            Some(Popover::ControlCenter) => {
-                !matches!(target, Some(DockTarget::Controls | DockTarget::Battery))
-            }
+            Some(Popover::ControlCenter) => !matches!(
+                target,
+                Some(DockTarget::Controls | DockTarget::NetSpeed | DockTarget::Battery)
+            ),
             Some(Popover::Calendar) => target != Some(DockTarget::Clock),
             Some(Popover::Launcher) => target != Some(DockTarget::Launcher),
             Some(
@@ -1039,7 +1057,7 @@ mod tests {
             },
             ..window(id, key)
         };
-        let (mail, store) = ("aumid:browser._crx_mail", "aumid:family!tiktok");
+        let (mail, store) = ("aumid:browser._crx_mail", "aumid:family!player");
         let windows = [
             web(1, mail),
             browser(2, Some("aumid:browser.userdata.profile6")),
@@ -1446,6 +1464,7 @@ mod tests {
             (Launcher, UiAction::Toggle(Popover::Launcher)),
             (Tray, UiAction::OpenTray),
             (Controls, UiAction::Toggle(Popover::ControlCenter)),
+            (DockTarget::NetSpeed, UiAction::ToggleNetwork),
             (Battery, UiAction::ToggleBattery),
             (Clock, UiAction::Toggle(Popover::Calendar)),
         ] {

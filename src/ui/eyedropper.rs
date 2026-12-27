@@ -5,7 +5,7 @@
 //! shows the pixels around it. When a color is picked, nothing of all that is left.
 //!
 //! The loupe follows the pointer wherever it goes. It is the only thing of the dock that
-//! can be in Nusa's zone, and it lets every click through.
+//! can be in the top clearance, and it lets every click through.
 
 use std::rc::Rc;
 
@@ -253,6 +253,7 @@ impl Eyedropper {
         let size = (px(width), px(height));
         let (left, top) = beside(self.pointer, size, px(theme::LOUPE_DISTANCE), &screen);
         let place = Placement {
+            top_clearance_dip: 0.,
             monitor,
             anchor_x: 0.0,
             bottom: 0.0,

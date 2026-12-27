@@ -9,13 +9,13 @@
 
 ## Phase 1 — MVP: Daily-Driver Clear Frosted Glass Dock *(Completed & Shipped on `main` @ `f82382f`)*
 
-- Tasks 1–8 shipped: `config.rs`, `dock_store.rs`, `core/*` springs/wave/state machine, `taffy` `dock_layout.rs`, `glass_effect.rs` (`CreateBackdropBrush` -> `Blur(3.5)` -> `Saturation(1.25)`), `shadow.rs`, `compositor.rs`, `preview_popover.rs` (`DwmRegisterThumbnail`, `y >= 240 DIP` Nusa zone), `win_tracker.rs` (`DWMWA_CLOAKED`), `icons.rs`, `fullscreen.rs` (Brave `F11` safe), `taskbar.rs` (detached trampoline watchdog), `drag_drop.rs`, `tray.rs`, and `main.rs` (`0.72 MiB` release binary, `142/142` tests passing).
+- Tasks 1–8 shipped: `config.rs`, `dock_store.rs`, `core/*` springs/wave/state machine, `taffy` `dock_layout.rs`, `glass_effect.rs` (`CreateBackdropBrush` -> `Blur(3.5)` -> `Saturation(1.25)`), `shadow.rs`, `compositor.rs`, `preview_popover.rs` (`DwmRegisterThumbnail`, `y >= top_clearance_dip`), `win_tracker.rs` (`DWMWA_CLOAKED`), `icons.rs`, `fullscreen.rs` (Brave `F11` safe), `taskbar.rs` (detached trampoline watchdog), `drag_drop.rs`, `tray.rs`, and `main.rs` (`0.72 MiB` release binary, `142/142` tests passing).
 
 ---
 
 ## Phase 2 — Unified Center-Axis Liquid Glass Shell Replacement (Tasks 9–13)
 
-*Replaces Windows Taskbar, Quick Settings, Calendar, Power Menu (`Win+X`), Display Projection (`Win+P`), and Start Menu along the center vertical axis beneath Nusa — 100% pure Rust, zero Windhawk, zero WebView2, `< 30 MB` idle Working Set.*
+*Replaces Windows Taskbar, Quick Settings, Calendar, Power Menu (`Win+X`), Display Projection (`Win+P`), and Start Menu along the center vertical axis — 100% pure Rust, zero WebView2, `< 30 MB` idle Working Set.*
 
 ### Phase 2A — Tasks 9, 10, 10.5 *(Completed & Shipped on `main` @ `b51c555` — 281/281 tests, `0.90 MiB` binary)*
 - **Task 9:** Grounded layout (`bottom_margin_dip = 6.0`, `scale = 0.88` range `0.70..=1.40`), adaptive Clear Glass config (`glass_opacity = 0.06`, `glass_blur_dip`, `glass_tint_rgb`, `text_color_mode`), Direct2D vector chrome iconography (`icons_vec.rs`), far-left Launcher slot, and 3-Zone Mini Control & Status Island (`detached`/`attached`).
@@ -36,8 +36,8 @@
     - Dual-mode state: empty query → **Pinned & All Apps scrollable icon grid**; non-empty query → ranked search rows + inline calculator result + optional fallback web search.
   - `ui/launcher_popover.rs`:
     - Triggered by clicking the far-left **Launcher Icon** on the Dock OR global hotkey **`Alt+Space`** (`RegisterHotKey` via `hotkeys.rs`, zero `WH_KEYBOARD_LL`).
-    - Centered Clear Liquid Glass panel (`580 × <= 440 DIP`, strictly `y >= 240 DIP` Nusa safe zone, anchored cleanly above the dock) accepting keyboard focus (`WM_CHAR`, `WM_KEYDOWN` for `Up`/`Down`/`Left`/`Right`/`Enter`/`Escape`/`Backspace`, mouse wheel scroll on grid) and dismissing cleanly on `WM_ACTIVATE(WA_INACTIVE)`, `Escape`, or app launch — dropping its `GlassSurface` & `PaneShadow` on close + scheduling fast post-close trim!
-- **TDD Tests:** Fuzzy ranking accuracy & edge cases; inline math parser/evaluator (operator precedence, parens, div-by-zero, overflow, non-math strings); unplated UWP icon selector/fallback unit tests; grid/list keyboard navigation & scroll bounds; `y >= 240 DIP` clamping across DPIs; `Alt+Space` hotkey wiring & cleanup.
+    - Centered Clear Liquid Glass panel (`580 × <= 440 DIP`, strictly `y >= top_clearance_dip`, anchored cleanly above the dock) accepting keyboard focus (`WM_CHAR`, `WM_KEYDOWN` for `Up`/`Down`/`Left`/`Right`/`Enter`/`Escape`/`Backspace`, mouse wheel scroll on grid) and dismissing cleanly on `WM_ACTIVATE(WA_INACTIVE)`, `Escape`, or app launch — dropping its `GlassSurface` & `PaneShadow` on close + scheduling fast post-close trim!
+- **TDD Tests:** Fuzzy ranking accuracy & edge cases; inline math parser/evaluator (operator precedence, parens, div-by-zero, overflow, non-math strings); unplated UWP icon selector/fallback unit tests; grid/list keyboard navigation & scroll bounds; `y >= top_clearance_dip` clamping across DPIs; `Alt+Space` hotkey wiring & cleanup.
 
 ### Task 12 (Phase 2B): Built-in On-Demand Visual Settings Control Panel (Pure Native, 0 MB Closed)
 - **Files:** `src/ui/settings_window.rs`, `src/config.rs` (multi-key comment-preserving atomic persist), `src/core/events.rs`, `src/main.rs`
@@ -48,8 +48,8 @@
   - **Interactive Native Controls (all drawn cleanly with Direct2D vector UI, zero emoji):**
     - `General`: `Start with Windows` toggle, `Hide Windows Taskbar` toggle (with live status + brief safety note), `Debug Log` toggle, `Open Config Folder` button, and **2-click `Reset to Defaults`** button (restores `Config::default()` live while keeping pinned apps intact).
     - `Dock`: `Visibility Mode` segmented control (`Dodge | Auto-Hide | Always`), `Dock Size Scale` slider (`70%–140%`, default `88%`), `Bottom Margin` slider (`0–24 DIP`, default `6 DIP`), `Icon Magnification` toggle + peak intensity slider (`1.0×–1.6×`), `Control Island Style` (`Detached | Attached`).
-    - `Appearance`: **1-Click Theme Presets** (`Pure Clear`, `Simple Island Frost`, `Obsidian Glass`, `Midnight Glass`), **Glass Transparency slider (`0%–100%` clarity → `glass_opacity 0.0..=0.85`)**, **Blur Intensity slider (`2.0–8.0 DIP`)**, **Glass Tint Swatches** + custom `#RRGGBB` hex input, **Text & Icon Color** (`Auto | Dark | Light`), and a **Live Mini Preview** bar.
-    - `Control Center & Clock`: Enable Mini Control Island toggle, Show Dedicated Tray `^` button toggle, Show Clock & Calendar toggle, 24-hour clock toggle, Show Media Card toggle (note: off by default for Nusa).
+    - `Appearance`: **1-Click Theme Presets** (`Pure Clear`, `Frosted Glass`, `Obsidian Glass`, `Midnight Glass`), **Glass Transparency slider (`0%–100%` clarity → `glass_opacity 0.0..=0.85`)**, **Blur Intensity slider (`2.0–8.0 DIP`)**, **Glass Tint Swatches** + custom `#RRGGBB` hex input, **Text & Icon Color** (`Auto | Dark | Light`), and a **Live Mini Preview** bar.
+    - `Control Center & Clock`: Enable Mini Control Island toggle, Show Dedicated Tray `^` button toggle, Show Clock & Calendar toggle, 24-hour clock toggle, Show Media Card toggle (note: off by default).
     - `Launcher & Hotkeys`: Enable Launcher Icon on Dock toggle, configurable hotkeys (`launcher_hotkey` `Alt+Space`, `power_menu_hotkey` `Alt+X`, `project_hotkey` `Alt+P`) with live validation & enable/disable toggles.
   - Every control applies **live 60fps** to the running Dock/Control Center immediately, and persists via debounced (300ms) comment-preserving atomic `config.toml` write.
   - **Visual polish after the audit:** smoked glass (`DIALOG_OPACITY = 0.70`, `DIALOG_BLUR = 14 DIP`, text `>= 4.5:1` on every layer above any desktop), a floating inset sidebar, frosted pill for the active tab, specular rim + check badge on the chosen preset, ring and dot inside the chosen swatch, page subtitles, and cards with a specular upper edge (`theme::Layers`, `Canvas::layer`). `ACCENT_BLUE` only marks switches that are on, slider fills, the caret and the keyboard focus. The Launcher search field has the same `Rim::Control` as the glass around it instead of a blue border.
@@ -60,19 +60,19 @@
 - **Requirements:**
   - `config.rs` & `hotkeys.rs`: Add `project_hotkey = "Alt+P"` (empty string disables; parsed via existing `Hotkey::parse`, registered via `RegisterHotKey`, zero `WH_KEYBOARD_LL`).
   - `platform/display_project.rs`: Native Win32 `QueryDisplayConfig` (detect current active topology: `Internal`, `Clone`, `Extend`, `External`) + `SetDisplayConfig(None, None, SDC_APPLY | topology)` executed safely with graceful error reporting when only one display is attached (never panics or blacks out primary display).
-  - `ui/project_popover.rs`: Clear Liquid Glass popover (`276 DIP` wide, anchored `10 DIP` above dock, `y >= 240 DIP`, lazy GPU surface dropped on close + fast 3s trim) with crisp dual-display Direct2D vector icons (`icons_vec.rs`), active `#0A84FF` left accent indicator, keyboard navigation (`KeyWatch::Menu`), click-outside dismiss (`RIDEV_INPUTSINK`), 4 topology rows (`PC screen only`, `Duplicate`, `Extend`, `Second screen only`), and bottom `More Display settings` (`ms-settings:display`).
+  - `ui/project_popover.rs`: Clear Liquid Glass popover (`276 DIP` wide, anchored `10 DIP` above dock, `y >= top_clearance_dip`, lazy GPU surface dropped on close + fast 3s trim) with crisp dual-display Direct2D vector icons (`icons_vec.rs`), active `#0A84FF` left accent indicator, keyboard navigation (`KeyWatch::Menu`), click-outside dismiss (`RIDEV_INPUTSINK`), 4 topology rows (`PC screen only`, `Duplicate`, `Extend`, `Second screen only`), and bottom `More Display settings` (`ms-settings:display`).
   - `ui/control_center.rs`: Top utility row `[Screenshot | Project]` + single deduplicated `Settings` pill in footer alongside `Battery` (`[Battery | Settings]`); `system_controls::sleep` checks `GetPwrCapabilities` so Modern Standby (S0) laptops enter instant display-off sleep instead of silently hibernating (S4).
   - `ui/glass_menu.rs`: Add **2-click inline safety confirmation** on `Restart` and `Shut down` buttons (1st click arms the button in `#FF453A` red and changes the hint line below to `"Click again to Restart"` / `"Click again to Shut down"`; 2nd click executes; moving to another item or closing resets the armed state).
-- **TDD Tests:** `project_hotkey` config parsing & default; `DisplayTopology` classification & error handling; `ProjectPopover` layout, hit-testing, keyboard navigation, and `y >= 240 DIP` clamping; `GlassMenu` 2-click confirm state machine (`Restart`/`Shut down` require 2 confirmations, `Lock`/`Sleep`/`Sign out` stay 1-click, hover/selection change or close disarms).
+- **TDD Tests:** `project_hotkey` config parsing & default; `DisplayTopology` classification & error handling; `ProjectPopover` layout, hit-testing, keyboard navigation, and `y >= top_clearance_dip` clamping; `GlassMenu` 2-click confirm state machine (`Restart`/`Shut down` require 2 confirmations, `Lock`/`Sleep`/`Sign out` stay 1-click, hover/selection change or close disarms).
 
 ### Task 13: Phase 2 End-to-End Integration, Memory Audit & Visual Verification
 - **Files:** `src/main.rs`, docs sync (`README.md`, `ARCHITECTURE.md`, `DESIGN_SYSTEM.md`, `PRD.md`, `IMPLEMENTATION_PLAN.md`)
 - **Requirements:**
   - Run all 4 Cargo gates: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo build --release` (`< 3.5 MB`).
-  - **Live Verification alongside `nusa.exe` (Windows 11 26H2, 1920×1200):**
+  - **Live Verification (Windows 11 26H2, 1920×1200):**
     - Measure idle RAM (`WorkingSet64 < 30 MB`), RAM with Settings GUI open (`+4..8 MB`), RAM 5s after closing Settings/Control Center/Launcher/Project (back to `< 30 MB`, ideally `< 10 MB`), 5s idle CPU (`0.0%`), `0` WebView2 processes, flat GPU memory across 20+ open/close cycles.
     - Test `hide_windows_taskbar = true` + `bottom_margin_dip = 6.0` + `taskkill /T /F` watchdog recovery (`< 100 ms`).
-    - Capture & visually inspect cropped screenshots of: (1) Dock with unplated UWP icons over white/dark/colorful desktops, (2) Control Center `[Screenshot | Project | Settings]` + Glass Display Projection (`Alt+P`) popover, (3) Glass Power Menu showing armed red 2-click `Shut down` state, (4) Glass App Launcher empty grid & active fuzzy search + inline math, (5) Built-in Visual Settings Control Panel (Appearance presets + live preview), (6) Full coexistence with active `nusa.exe`.
+    - Capture & visually inspect cropped screenshots of: (1) Dock with unplated UWP icons over white/dark/colorful desktops, (2) Control Center `[Screenshot | Project | Settings]` + Glass Display Projection (`Alt+P`) popover, (3) Glass Power Menu showing armed red 2-click `Shut down` state, (4) Glass App Launcher empty grid & active fuzzy search + inline math, (5) Built-in Visual Settings Control Panel (Appearance presets + live preview), (6) Configured executable exclusions.
 
 ---
 
@@ -87,7 +87,7 @@
 **Phase 3A+ status (Tasks 16.1–16.5): Completed on the feature branch (`616/616` tests, `1.39 MiB` binary).** New config keys: `launcher_search_files = true`, `intercept_win_key = false`. What was built differently from the text below, and why:
 - **16.2:** `System.Devices.Aep.BatteryLevel` does not exist, so the battery comes from the PnP property of the device. Windows lets a program connect and disconnect audio devices only; all others open `ms-settings:bluetooth`.
 - **16.3:** `EnumWindows` does not list the pop-up of Windows, `FindWindowExW` does. Hiding alone left it on the screen for one frame with about every twentieth key, so it is transparent as well while our pill is there. A guard thread does both (`ARCHITECTURE.md`, Rule 1).
-- **16.4:** The catalog has `132` entries. The file search takes up to `1,500` entries, because the three folders of the test PC alone hold about `1,320`. `Care Center` was in the index already; missing were the name of its maker (`acer care`) and two shortcuts beside the folder `Programs`.
+- **16.4:** The catalog has `132` entries. The file search takes up to `1,500` entries, because the three folders of the test PC alone hold about `1,320`. `Care Center` was in the index already; missing were the name of its maker (`acme care`) and two shortcuts beside the folder `Programs`.
 - **16.5:** The hook does not only rest while an app fills the screen, it is removed.
 - **Beyond the tasks:** Several messages are now drawn as one picture, because the launcher was up to `450 ms` behind quick typing. The guard of the pop-up starts again with Explorer.
 
@@ -171,10 +171,10 @@ Not tried on the real thing: `125%` and `150%` (there are pictures of the hub dr
 ### Phase 3D — True PWA Identity, Safe `End task`, Split-Pane Launcher & Persistent Pinned Clips *(Completed & Shipped on `main` — `931/931` tests, `1.80 MiB` binary)*
 
 **Phase 3D status (Tasks 24–26): Completed & Shipped on `main` (`931/931` tests, `1.80 MiB` binary).** No new config key, no new crate. What was built differently from the text below, or decided on the way, and why:
-- **24, TikTok:** Its window belongs to the `msedge.exe` that was running before, and that process has no package identity. The relaunch properties of the window are empty. Only its AppUserModelID says that it is TikTok, so its name, its icon and its start come from the Start Menu, by that ID (`core/app_identity.rs`). A pin of it opens the window of TikTok after about `0.4 s`.
-- **24, profiles:** `Brave.UserData.Profile6` stays below the icon of Brave, because it is Brave itself with other bookmarks. Web apps never do. `Lynk.id` opens as an ordinary tab of Chrome on the test PC, so it is a part of Chrome there.
+- **24, Store web apps.** A running browser may reuse its process to display a packaged web app. The window AUMID identifies the app and supplies its own icon and launch target.
+- **24, profiles:** `Brave.UserData.Profile6` stays below the icon of Brave, because it is Brave itself with other bookmarks. Web apps never do. `Portal` opens as an ordinary tab of Chrome on the test PC, so it is a part of Chrome there.
 - **24, doubles:** `Google Chrome` was there twice because a pin knew it by its path and the index by the ID of its shortcut. Pins now take over the key of the index. `calc.exe` and `notepad.exe` only start the apps of the Store, and count as these.
-- **24, `End task`:** More than the text asks for: `37` protected programs instead of `10`, checked when the menu opens and again right before each process ends. Of programs that run something else each time (`python.exe`, `cmd.exe`, `java.exe`, …), only the process with the window goes. An app that runs as administrator has no such entry, because it would do nothing.
+- **24, `End task`:** More than the text asks for: `36` protected programs instead of `10`, checked when the menu opens and again right before each process ends. Of programs that run something else each time (`python.exe`, `cmd.exe`, `java.exe`, …), only the process with the window goes. An app that runs as administrator has no such entry, because it would do nothing.
 - **24, wheel and middle click:** The pill comes also with `show_hardware_osd = false`, because nothing else would show the new volume. Turning up ends a mute.
 - **25, results:** Six per group on `All`, with `4 more ›` at the end of the title. Without that, `Settings` would be far below twenty apps. Names in which the letters are only scattered show up when nothing else fits. The tab `Files` follows `launcher_search_files`.
 - **25, the way to the card:** The pointer crosses other rows on its way to a button of the card. These are not chosen as long as its direction leads to the card, or the card would show another app by then.
@@ -188,7 +188,7 @@ Not tried on the real thing: `125%` and `150%` (there are pictures of the hub dr
 - **26, switched off:** `enable_clipboard_history = false` keeps the pins on the disk. The text does not say it, and deleting somebody's notes with a switch would be a bad surprise.
 - **A test from Phase 3C was unreliable:** The one about the memory of the driver after hundreds of emoji failed in about one of six runs, because it read the memory `2 ms` too early. It waits now, and still fails every time with the defect that it is for.
 
-Measured with the release build beside Nusa and the dock of the user (`1920×1200`, `100%`). Zero child processes and zero WebView2 at all times:
+Measured with the release build on the reference display (`1920×1200`, `100%`). Zero child processes and zero WebView2 at all times:
 
 | | Working Set | Private | CPU in 5 s | GPU memory |
 | :--- | :--- | :--- | :--- | :--- |
@@ -204,12 +204,12 @@ The memory of the GPU while idle is that of the dock itself. The rest after the 
 Not tried on the real thing: `End task` on a web app inside the browser of the user (a small program that plays a browser with a web app took its place), `Restart` and `Shut down` (only unit tests, nobody pressed them in a running dock), `Run as administrator` and `App settings` (only shown, never clicked), `125%` and `150%`, and a second display. Four of `55` exits of a test dock took more than half a second, one of them more than four. While one of them was watched, the whole PC stood still for moments, and the thread for icons, whose end has not changed since Phase 3C, took the longest. The taskbar comes back before that.
 
 - **Task 24 (Phase 3D) — True PWA / Store Web-App Identity, Safe `End task`, Full Dock Context Menu & Quick Ergonomics (`platform/win_tracker.rs`, `core/dock_state.rs`, `platform/icons.rs`, `platform/launcher_index.rs`, `ui/glass_menu.rs`, `ui/compositor.rs`, `main.rs`):**
-  - Promote distinct window `PKEY_AppUserModel_ID` + `PKEY_AppUserModel_Relaunch*` properties so Store Edge PWAs (`TikTok`) and Brave/Chrome PWAs (`Gemini Notebook`, `Academic Hub`, `Lynk.id`, `Firefox Private Browsing`) never merge into or show the host browser's icon/launch target; activate `family!app` AUMIDs via `IApplicationActivationManager::ActivateApplication`; filter `Uninstall *` / `\uninstall\` shortcuts & deduplicate Start Menu entries.
+  - Promote distinct window `PKEY_AppUserModel_ID` + `PKEY_AppUserModel_Relaunch*` properties so Store Edge PWAs (`a Store web app`) and Brave/Chrome PWAs (`Study Notebook`, `Library`, `Portal`, `Firefox Private Browsing`) never merge into or show the host browser's icon/launch target; activate `family!app` AUMIDs via `IApplicationActivationManager::ActivateApplication`; filter `Uninstall *` / `\uninstall\` shortcuts & deduplicate Start Menu entries.
   - Add `New window`, `Run as administrator` (desktop apps), `Open file location`, and 2-click red **`End task`** (native Win32 process/package termination including background processes, strictly blocking `explorer.exe`/`ApplicationFrameHost.exe`/`rust-dock.exe` and never killing a PWA's host browser) to dock app context menu + middle-click app icon = `New window`.
   - Add scroll-wheel volume adjustment (`±2%` + Glass OSD) & middle-click mute toggle on dock `Controls` zone + multi-window indicator dots (1–3 crisp dots) beneath dock icons.
 - **Task 25 (Phase 3D) — Glass App Launcher Upgrade: Right-Click Context Menu & Split-Pane 2-Column Categorized Search (`core/launcher_state.rs`, `ui/launcher_popover.rs`, `ui/glass_menu.rs`, `main.rs`):**
   - Right-click context menu on every Launcher grid icon & search result (`Open`, live `Pin/Unpin to dock` without closing Launcher, `Run as administrator`, `Open file location`, `App settings`, `Copy path`).
-  - Split-pane search layout (`~640–660 DIP`, `y >= 240 DIP`, `0 MB` closed): category tabs (`All` · `Apps` · `Settings` · `Files`), left column (`Best match` + grouped sections), right detail & quick-actions pane (`Open` + inline actions).
+  - Split-pane search layout (`~640–660 DIP`, `y >= top_clearance_dip`, `0 MB` closed): category tabs (`All` · `Apps` · `Settings` · `Files`), left column (`Best match` + grouped sections), right detail & quick-actions pane (`Open` + inline actions).
 - **Task 26 (Phase 3D) — Clipboard Hub Upgrade: Explicit Copy Button + Toast, `+` Quick Notes, Search & Persistent Pinned Clips (`core/clipboard_state.rs`, `platform/clipboard_store.rs`, `ui/clipboard_popover/history.rs`, `ui/clipboard_popover.rs`, `ui/hud_osd.rs`, `main.rs`):**
   - Explicit `[ Copy | Pin | Delete ]` buttons per row (clicking row body only selects); Copy button / `Enter` / `Ctrl+C` copies only + shows brief `"Copied"` / `"Image copied"` Glass OSD toast (Emoji/Kaomoji/Symbols keep 1-click auto-paste).
   - Add search bar + inline **`+`** note composer to `Clipboard` tab (saves immediately as pinned); adapt empty/short list height cleanly.
@@ -236,7 +236,7 @@ Not tried on the real thing: `End task` on a web app inside the browser of the u
 - **30, exit:** `IconWorker` was not the only one that could be slow. The list of packaged apps took its full `100 ms` when the dock was closed in its first seconds, and every thread had a patience of its own. All of them share `40 ms` now, and `120 ms` after everything is saved the process ends itself. The window of the dock went last, so it stayed on the screen for as long as Windows needed for the process. It goes first now.
 - **30, pictures:** They are encrypted as well, because a pinned screenshot is no less private than a text. Files of Phase 3D are encrypted at the first start.
 
-Measured with the release build beside Nusa and the dock of the user (`1920×1200`, `100%`). Zero child processes and zero WebView2 at all times, except for the watchdog:
+Measured with the release build on the reference display (`1920×1200`, `100%`). Zero child processes and zero WebView2 at all times, except for the watchdog:
 
 | | Working Set | Private | CPU | GPU memory |
 | :--- | :--- | :--- | :--- | :--- |
@@ -262,10 +262,10 @@ Not tried on the real thing: a locked PC and the question about an administrator
 
 - **Task 27 — Glass `Alt+Tab` Live Switcher (`platform/win_key.rs`, `core/switcher_state.rs`, `ui/switcher_popover.rs`, `config.rs`, `ui/settings_window.rs`, `main.rs`):**
   - Opt-in config `replace_alt_tab = false` (Settings → Launcher & Hotkeys), sharing the dedicated non-blocking `WH_KEYBOARD_LL` thread (zero text logging, unhooked completely when `false` or during fullscreen apps / hidden dock).
-  - Centered Clear Liquid Glass horizontal strip (`y >= 240 DIP`, lazy GPU dropped on close = `0 MB` idle) with live **`DwmRegisterThumbnail`** previews, app icon badges, window titles, specular selection ring, `Tab`/`Shift+Tab`/arrow/mouse selection, quick close (`Delete`/`×`), and instant focus/restore on `Alt` release.
+  - Centered Clear Liquid Glass horizontal strip (`y >= top_clearance_dip`, lazy GPU dropped on close = `0 MB` idle) with live **`DwmRegisterThumbnail`** previews, app icon badges, window titles, specular selection ring, `Tab`/`Shift+Tab`/arrow/mouse selection, quick close (`Delete`/`×`), and instant focus/restore on `Alt` release.
 - **Task 28 — Glass `Win+Tab` Window Overview / Mission Control (`core/overview_state.rs`, `ui/overview_window.rs`, `platform/win_key.rs`, `platform/hotkeys.rs`, `config.rs`, `main.rs`):**
   - Triggerable via configurable non-hook hotkey (`overview_hotkey = "Alt+\`"`) AND via **`Win+Tab`** when `intercept_win_key = true` (leaving `Win+Ctrl+Left/Right/D` untouched for native Windows Virtual Desktops).
-  - Full-viewport Clear Liquid Glass Mission Control overlay (keeping top-center `nusa.exe` clear, `0 MB` idle GPU when closed): responsive masonry/grid of all open & minimized windows with live `DwmRegisterThumbnail`, app icon badges, titles, hover close `×`, arrow navigation, **instant type-to-filter** bar, and a `Desktops ↗` button (no fragile undocumented Virtual Desktop GUIDs).
+  - Full-viewport Clear Liquid Glass Mission Control overlay (respecting the top clearance, `0 MB` idle GPU when closed): responsive masonry/grid of all open & minimized windows with live `DwmRegisterThumbnail`, app icon badges, titles, hover close `×`, arrow navigation, **instant type-to-filter** bar, and a `Desktops ↗` button (no fragile undocumented Virtual Desktop GUIDs).
 - **Task 29 — Liquid-Glass Minimize & Restore ("Genie / Suck-In") Animation (`platform/anim_guard.rs`, `platform/taskbar.rs`, `ui/genie_window.rs`, `core/genie.rs`, `config.rs`, `main.rs`):**
   - Config `minimize_animation = true` (Settings → Dock; auto-disabled during fullscreen apps or Energy Saver).
   - GPU-accelerated curved Liquid-Glass funnel warp (`~260–280 ms`, 60 FPS) sucking minimizing windows (both dock-click minimize = 0-frame seamless AND titlebar `—` minimize via `EVENT_SYSTEM_MINIMIZESTART` using cached resting bounds + snapshot/live texture, with clean frosted-glass silhouette fallback for DRM/Admin windows) straight into the target dock icon's exact `(x, y)` center, plus subtle catch-bounce on the dock icon and **reverse "Flow Out" restore animation** on un-minimize (`0 MB` idle GPU/RAM once complete!).
@@ -273,4 +273,12 @@ Not tried on the real thing: a locked PC and the question about an administrator
 - **Task 30 — Instant Shutdown (`IconWorker` Bounded Patience) & Native DPAPI Pin Encryption (`platform/icons.rs`, `platform/clipboard_store.rs`):**
   - Bound `IconWorker` drop wait (`~150 ms`) so exiting or restarting `rust-dock` completes cleanly in `< 200 ms` without hanging on slow shell icon COM calls.
   - Encrypt `clipboard_pins.json` at rest via Win32 `CryptProtectData` / `CryptUnprotectData` (`0` extra crates, current-user scope) with seamless automatic read-migration of plain Phase 3D `clipboard_pins.json` files.
-- **Task 31 (Future Optional) — Hardware & Packaging Extensions:** Optional Sparse MSIX Package Identity for native `UserNotificationListener` Glass Notifications, passive AirPods Pro/Max BLE Battery Card (`0x004C` type `0x07`), and optional `glass_style = "liquid"` D3D11/D2D subtle optical edge refraction (`0%` idle GPU).
+
+## Phase 5 · Tasks 31–34 · Feature branch review
+
+1. **Task 31** adds a pure audio identity resolver, window snapshots, WASAPI name resolution and SMTC disambiguation. Exercise packaged apps, browser hosts, runtime titles and stale parent chains.
+2. **Task 32** adds IP Helper throughput, a gated worker, a fixed 30-sample history, the clickable status zone, the Wi-Fi header and Network settings. Exercise both island styles, reset counters, stale intervals, units and persistence.
+3. **Task 33** replaces fixed clearance and exclusions with configuration, updates the Dock slider and keeps executable exclusions file-editable.
+4. **Task 34** projects event-driven luminance cells onto the launcher, app marks and status controls. Check opposite inks over a split screen and verify manual modes.
+
+Use the offline Cargo gates and an isolated release directory. Record idle and connected resource measurements separately. Keep the installed dock and its watchdog running.

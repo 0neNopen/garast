@@ -9,7 +9,7 @@ use crate::core::events::WindowId;
 use crate::dock_store::app_key;
 
 /// Windows does not work without them, or they belong to all apps at once.
-const PROTECTED: [&str; 37] = [
+const PROTECTED: [&str; 36] = [
     "applicationframehost.exe",
     "audiodg.exe",
     "conhost.exe",
@@ -26,7 +26,6 @@ const PROTECTED: [&str; 37] = [
     "memory compression",
     "msmpeng.exe",
     "ntoskrnl.exe",
-    "nusa.exe",
     "registry",
     "runtimebroker.exe",
     "rust-dock-watchdog.exe",
@@ -165,8 +164,12 @@ pub struct Running {
 
 /// Whether a process goes with one of these targets. This decides alone, whatever a plan
 /// says: it is asked again right before a process is ended.
-pub fn is_wanted(targets: &[Target], process: &Running, dock: u32) -> bool {
-    if process.id == dock || process.id <= 4 || is_protected(&process.exe_path) {
+pub fn is_wanted(targets: &[Target], process: &Running, dock: u32, excluded: &[String]) -> bool {
+    if crate::config::excluded(excluded, &process.exe_path)
+        || process.id == dock
+        || process.id <= 4
+        || is_protected(&process.exe_path)
+    {
         return false;
     }
     let family = process.package.as_deref().map(str::to_lowercase);
@@ -181,10 +184,15 @@ pub fn is_wanted(targets: &[Target], process: &Running, dock: u32) -> bool {
 
 /// The processes to end, in this order: the ones that have started others come first, or
 /// they would start them again.
-pub fn victims(targets: &[Target], running: &[Running], dock: u32) -> Vec<u32> {
+pub fn victims(
+    targets: &[Target],
+    running: &[Running],
+    dock: u32,
+    excluded: &[String],
+) -> Vec<u32> {
     let running = running.iter();
     let wanted: Vec<&Running> = running
-        .filter(|process| is_wanted(targets, process, dock))
+        .filter(|process| is_wanted(targets, process, dock, excluded))
         .collect();
     let is_child = |process: &&Running| {
         let mut others = wanted.iter();
@@ -253,7 +261,6 @@ mod tests {
             "ApplicationFrameHost.exe",
             "rust-dock.exe",
             "rust-dock-watchdog.exe",
-            "nusa.exe",
             "dwm.exe",
             "csrss.exe",
             "winlogon.exe",
@@ -279,7 +286,10 @@ mod tests {
                         Target::Package("family_x".into()),
                     ];
                     let running = [of_package(7, &path, "Family_x")];
-                    assert!(victims(&targets, &running, DOCK).is_empty(), "ended {path}");
+                    assert!(
+                        victims(&targets, &running, DOCK, &[]).is_empty(),
+                        "ended {path}"
+                    );
                 }
             }
         }
@@ -298,20 +308,20 @@ mod tests {
         let path = "C:\\Tests\\renamed.exe";
         let targets = [Target::Program(app_key(path, None))];
         let running = [process(DOCK, path), process(5, path)];
-        assert_eq!(victims(&targets, &running, DOCK), [5]);
+        assert_eq!(victims(&targets, &running, DOCK, &[]), [5]);
         // Neither the idle process nor the kernel.
         let kernel = [process(0, path), process(4, path)];
-        assert!(victims(&targets, &kernel, DOCK).is_empty());
+        assert!(victims(&targets, &kernel, DOCK, &[]).is_empty());
     }
 
-    /// Discord and others live on in the tray without a window.
+    /// Chat and others live on in the tray without a window.
     #[test]
     fn an_app_goes_with_all_of_its_processes_and_nothing_else() {
-        let app = "C:\\Local\\Discord\\app-1.0.9163\\Discord.exe";
+        let app = "C:\\Local\\Chat\\app-1.0.9163\\Chat.exe";
         let plan = plan(&[window(1, app), window(2, app)]).unwrap();
         assert_eq!(
             plan.targets,
-            [Target::Program("c:\\local\\discord\\discord.exe".into())],
+            [Target::Program("c:\\local\\chat\\chat.exe".into())],
             "once for both windows"
         );
         assert!(plan.windows.is_empty());
@@ -325,11 +335,11 @@ mod tests {
             process(10, app),
             // Started by it, but an app of its own.
             child(13, 10, BRAVE),
-            process(14, "C:\\Other\\Discord.exe"),
-            process(15, "C:\\Local\\Discord\\Update.exe"),
+            process(14, "C:\\Other\\Chat.exe"),
+            process(15, "C:\\Local\\Chat\\Update.exe"),
             process(16, FRAME),
         ];
-        assert_eq!(victims(&plan.targets, &running, DOCK), [10, 11, 12]);
+        assert_eq!(victims(&plan.targets, &running, DOCK, &[]), [10, 11, 12]);
     }
 
     /// The frame belongs to all apps of the store at once.
@@ -349,11 +359,11 @@ mod tests {
                 of_package(24, "C:\\WindowsApps\\Other\\other.exe", "Other_x"),
                 process(25, app),
             ];
-            assert_eq!(victims(&plan.targets, &running, DOCK), [20]);
+            assert_eq!(victims(&plan.targets, &running, DOCK, &[]), [20]);
         }
     }
 
-    /// TikTok in Edge, and a web app of Brave: never the browser of the user.
+    /// Player in Edge, and a web app of Brave: never the browser of the user.
     #[test]
     fn a_web_app_closes_its_windows_and_leaves_the_browser_alone() {
         for browser in [EDGE, BRAVE, "C:\\Chrome\\chrome.exe"] {
@@ -362,18 +372,19 @@ mod tests {
             assert_eq!(plan.windows, [1, 2]);
             assert!(plan.targets.is_empty(), "no process at all");
             let running = [process(101, browser), process(102, browser)];
-            assert!(victims(&plan.targets, &running, DOCK).is_empty());
+            assert!(victims(&plan.targets, &running, DOCK, &[]).is_empty());
             // Also if the browser runs with the package of the web app.
-            windows[0].process.package = Some("TikTok_x".into());
+            windows[0].process.package = Some("Player_x".into());
             assert!(super::plan(&windows).unwrap().targets.is_empty());
         }
-        let targets = [Target::Package("tiktok_x".into())];
+        let targets = [Target::Package("player_x".into())];
         let running = [
-            of_package(30, EDGE, "TikTok_x"),
-            of_package(31, BRAVE, "TikTok_x"),
-            of_package(32, "C:\\WindowsApps\\TikTok\\helper.exe", "TikTok_x"),
+            of_package(30, EDGE, "Player_x"),
+            of_package(31, BRAVE, "Player_x"),
+            of_package(32, "C:\\WindowsApps\\Player\\helper.exe", "Player_x"),
         ];
-        assert_eq!(victims(&targets, &running, DOCK), [32]);
+        assert_eq!(victims(&targets, &running, DOCK, &[]), [32]);
+        assert!(victims(&targets, &running, DOCK, &["Helper.exe".into()]).is_empty());
         // The browser itself is an app like any other, if that is what was chosen.
         let own = plan(&[window(1, BRAVE)]).unwrap();
         assert_eq!(own.targets, [Target::Program(app_key(BRAVE, None))]);
@@ -392,7 +403,7 @@ mod tests {
             let plan = plan(&[window(1, runner)]).unwrap();
             assert_eq!(plan.targets, [Target::Process(101)], "{runner}");
             let running = [process(101, runner), process(102, runner)];
-            assert_eq!(victims(&plan.targets, &running, DOCK), [101]);
+            assert_eq!(victims(&plan.targets, &running, DOCK, &[]), [101]);
         }
     }
 

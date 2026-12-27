@@ -150,7 +150,7 @@ impl Entry {
 }
 
 /// The cards for `count` windows, and where the popover goes in monitor DIPs.
-/// Windows that would need a place in Nusa's zone get no card.
+/// Windows that would need a place in the top clearance get no card.
 fn arrange(count: usize, place: &Placement) -> (PopoverLayout, RectF) {
     let (width, height) = place.max_size();
     let layout = layout_cards(count, width, height, place.scale);
@@ -351,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn dozens_of_windows_never_reach_into_nusas_zone() {
+    fn dozens_of_windows_never_reach_into_the_top_clearance() {
         for dpi in [96, 120, 144] {
             for scale in [0.85, 1.0, 1.5] {
                 let place = place(dpi, 1200, scale);

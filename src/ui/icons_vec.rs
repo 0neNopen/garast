@@ -429,6 +429,8 @@ impl Symbol {
                 Line,
                 "M 4.4 19.8 H 9.4 V 17.5 A 7.3 7.3 0 1 1 14.6 17.5 V 19.8 H 19.6",
             )],
+            Self::Upload=>vec![(Line,"M 12 21 V 3 M 5 10 L 12 3 L 19 10")],
+            Self::Download=>vec![(Line,"M 12 3 V 21 M 5 14 L 12 21 L 19 14")],
             Self::ArrowOut => vec![(Line, "M 6.6 17.4 L 17.4 6.6 M 8.6 6.6 H 17.4 V 15.4")],
             Self::Info => vec![
                 (Line, "O 12 12 9 M 12 11.2 V 16.4"),
@@ -740,7 +742,7 @@ impl Glyphs {
 pub(crate) mod tests {
     use super::*;
 
-    pub(crate) const ALL: [Symbol; 109] = [
+    pub(crate) const ALL: [Symbol; 111] = [
         Symbol::Launcher,
         Symbol::Wifi(0),
         Symbol::Wifi(1),
@@ -824,6 +826,8 @@ pub(crate) mod tests {
         Symbol::Kaomoji,
         Symbol::Omega,
         Symbol::ArrowOut,
+        Symbol::Upload,
+        Symbol::Download,
         Symbol::Eyedropper,
         Symbol::Pushpin(false),
         Symbol::Pushpin(true),

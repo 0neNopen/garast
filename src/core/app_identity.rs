@@ -188,7 +188,7 @@ mod tests {
 
     const BRAVE: &str = "C:\\Brave\\brave.exe";
     const EDGE: &str = "C:\\Edge\\msedge.exe";
-    const TIKTOK: &str = "BytedancePte.Ltd.TikTok_6yccndn6064se!App";
+    const STORE_PLAYER: &str = "Example.Player_abc123!App";
     const NOTEBOOK: &str = "Brave._crx_kjfmehoiomckhdb.UserData.Profile6";
     const PRIVATE: &str = "E7CF176E110C211B;PrivateBrowsingAUMID";
 
@@ -216,15 +216,15 @@ mod tests {
             ..app(id, name)
         };
         let packaged = PinnedApp {
-            aumid: Some(TIKTOK.into()),
-            ..app(&app_key("", Some(TIKTOK)), "TikTok")
+            aumid: Some(STORE_PLAYER.into()),
+            ..app(&app_key("", Some(STORE_PLAYER)), "Player")
         };
-        list.add(TIKTOK, &packaged);
+        list.add(STORE_PLAYER, &packaged);
         list.add("Brave", &shortcut("c:\\brave\\brave.exe", "Brave", BRAVE));
         list.add("MSEdge", &shortcut("c:\\edge\\msedge.exe", "Edge", EDGE));
         let notebook = app_key("", Some(NOTEBOOK));
         let proxy = "C:\\Brave\\chrome_proxy.exe";
-        list.add(NOTEBOOK, &shortcut(&notebook, "Gemini Notebook", proxy));
+        list.add(NOTEBOOK, &shortcut(&notebook, "Study Notebook", proxy));
         let private = shortcut(
             "c:\\firefox\\private_browsing.exe",
             "Firefox Private Browsing",
@@ -248,12 +248,16 @@ mod tests {
     /// The case of this wave: a store app that is nothing but a window of Edge.
     #[test]
     fn a_store_web_app_is_itself_and_not_the_browser_that_shows_it() {
-        let own = own_app(&window(TIKTOK), EDGE, &installed()).unwrap();
-        assert_eq!(own.id, "aumid:bytedancepte.ltd.tiktok_6yccndn6064se!app");
-        assert_eq!(own.display_name, "TikTok");
-        assert_eq!(own.aumid.as_deref(), Some(TIKTOK), "it starts through this");
+        let own = own_app(&window(STORE_PLAYER), EDGE, &installed()).unwrap();
+        assert_eq!(own.id, "aumid:example.player_abc123!app");
+        assert_eq!(own.display_name, "Player");
+        assert_eq!(
+            own.aumid.as_deref(),
+            Some(STORE_PLAYER),
+            "it starts through this"
+        );
         // The list of installed apps is not there yet, right after the start.
-        let early = own_app(&window(TIKTOK), EDGE, &Identities::default()).unwrap();
+        let early = own_app(&window(STORE_PLAYER), EDGE, &Identities::default()).unwrap();
         assert_eq!((early.id, early.aumid), (own.id, own.aumid));
         assert_eq!(early.display_name, "", "someone else has to look it up");
         assert!(!early.exe_path.contains("msedge"));
@@ -263,10 +267,10 @@ mod tests {
     fn a_web_app_of_a_browser_takes_name_and_shortcut_from_the_start_menu() {
         for case in [NOTEBOOK.to_owned(), NOTEBOOK.to_uppercase()] {
             let own = own_app(&window(&case), BRAVE, &installed()).unwrap();
-            assert_eq!(own.display_name, "Gemini Notebook");
+            assert_eq!(own.display_name, "Study Notebook");
             assert_eq!(
                 own.launch_target(),
-                "C:\\Start Menu\\Gemini Notebook.lnk",
+                "C:\\Start Menu\\Study Notebook.lnk",
                 "it opens the web app, and not the browser"
             );
             assert!(is_shown_by_browser(&own));

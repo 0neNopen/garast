@@ -110,7 +110,7 @@ fn without_version_folder(path: &str) -> Option<String> {
     is_version(version).then(|| format!("{root}\\{file}"))
 }
 
-/// `app-1.0.9163` of Discord and others that Squirrel has installed, `6.8.1.2758` of
+/// `app-1.0.9163` of Chat and others that Squirrel has installed, `6.8.1.2758` of
 /// CapCut, or `version-02c37bc51a384b8f` of Roblox.
 fn is_version(folder: &str) -> bool {
     let is_number = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit());
@@ -275,13 +275,13 @@ mod tests {
     #[test]
     fn versioned_install_folders_do_not_split_an_app() {
         let key = app_key(
-            "C:\\Users\\u\\AppData\\Local\\Discord\\app-1.0.9163\\Discord.exe",
+            "C:\\Users\\u\\AppData\\Local\\Chat\\app-1.0.9163\\Chat.exe",
             None,
         );
-        assert_eq!(key, "c:\\users\\u\\appdata\\local\\discord\\discord.exe");
+        assert_eq!(key, "c:\\users\\u\\appdata\\local\\chat\\chat.exe");
         assert_eq!(
             key,
-            app_key("C:\\Users\\u\\AppData\\Local\\Discord\\Discord.exe", None)
+            app_key("C:\\Users\\u\\AppData\\Local\\Chat\\Chat.exe", None)
         );
         // The shortcut of CapCut starts a program above the folder of its version.
         let shortcut = app_key("C:\\CapCut\\Apps\\CapCut.exe", None);

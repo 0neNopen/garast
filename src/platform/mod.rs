@@ -21,6 +21,7 @@ pub mod icons;
 pub mod launcher_index;
 pub mod local_files;
 pub mod media;
+pub mod net_speed;
 pub mod open_with;
 pub mod pixel_probe;
 pub mod png;
@@ -57,9 +58,6 @@ use windows::Win32::UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindowThreadProcessId};
 
 use crate::core::events::WindowId;
-
-/// The notch application that owns the top-center of the screen.
-pub const NUSA_EXE: &str = "nusa.exe";
 
 pub fn hwnd(id: WindowId) -> HWND {
     HWND(id as *mut _)

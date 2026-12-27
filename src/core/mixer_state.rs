@@ -28,6 +28,7 @@ pub struct IconSource {
     pub key: String,
     pub path: String,
     pub aumid: Option<String>,
+    pub icon: Option<String>,
 }
 
 /// An app that plays something, or did so before.

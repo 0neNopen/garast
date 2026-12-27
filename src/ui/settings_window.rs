@@ -31,7 +31,7 @@ use crate::ui::compositor::{
 };
 use crate::ui::icons_vec::Symbol;
 use crate::ui::painter::{faded, Painter, WHITE};
-use crate::ui::popover::{Buttons, NUSA_ZONE_HEIGHT};
+use crate::ui::popover::Buttons;
 use crate::ui::theme::{self, ColorRgba, GlassStyle, Layer, Layers};
 
 /// What the app has to do after something was clicked, typed or scrolled.
@@ -165,7 +165,7 @@ const KNOB: f32 = 18.0;
 const VALUE_WIDTH: f32 = 54.0;
 const FIELD_HEIGHT: f32 = 30.0;
 const FIELD_RADIUS: f32 = 9.0;
-const SEGMENT_WIDTH: f32 = 84.0;
+const SEGMENT_WIDTH: f32 = 86.0;
 const SWATCH: f32 = 22.0;
 const SWATCH_PITCH: f32 = 30.0;
 const HEX_WIDTH: f32 = 84.0;
@@ -209,10 +209,12 @@ impl Layout {
     /// `note_lines` tells how much is written below the title of a row.
     fn new((width, height): (f32, f32), tab: Tab, note_lines: impl Fn(Row) -> usize) -> Self {
         let (side, side_height) = (SIDEBAR - SIDE_INSET, height - 2.0 * SIDE_INSET);
+        let step = ((height - SIDE_INSET - TAB_INSET - HEADER + TAB_GAP) / Tab::ALL.len() as f32)
+            .min(TAB_HEIGHT + TAB_GAP);
         let tabs = Tab::ALL.into_iter().enumerate().map(|(index, tab)| {
-            let y = HEADER + index as f32 * (TAB_HEIGHT + TAB_GAP);
+            let y = HEADER + index as f32 * step;
             let (x, width) = (SIDE_INSET + TAB_INSET, side - 2.0 * TAB_INSET);
-            (Control::Tab(tab), RectF::new(x, y, width, TAB_HEIGHT))
+            (Control::Tab(tab), RectF::new(x, y, width, step - TAB_GAP))
         });
         let margin = TITLE_TOP + (TITLE_HEIGHT - CLOSE) / 2.0;
         let close = RectF::new(width - margin - CLOSE, margin, CLOSE, CLOSE);
@@ -267,7 +269,12 @@ impl Layout {
         match row {
             Row::Switch(switch) => add(Control::Switch(switch), toggle),
             Row::Slider(slider) => {
-                let track = place(right - VALUE_WIDTH, TRACK_WIDTH, TRACK_HEIGHT);
+                let width = if slider == Slider::Clearance {
+                    178.
+                } else {
+                    TRACK_WIDTH
+                };
+                let track = place(right - VALUE_WIDTH, width, TRACK_HEIGHT);
                 add(Control::Slider(slider), track);
             }
             Row::Pick(pick) => {
@@ -342,14 +349,14 @@ fn sample_panes(picture: &RectF, items: usize, clock: f32, attached: bool) -> Sa
     }
 }
 
-/// Between Nusa and the dock, in the middle of the monitor. In screen pixels.
+/// Below the top clearance and above the dock, in the middle of the monitor. In screen pixels.
 /// `dock_top` is measured in DIPs from the top of the monitor.
-fn first_place(monitor: &MonitorInfo, dock_top: f32) -> RectPx {
+fn first_place(monitor: &MonitorInfo, dock_top: f32, top_clearance_dip: f32) -> RectPx {
     let scale = monitor.dpi_scale();
     let (width, height) = theme::SETTINGS_WINDOW_SIZE;
-    let room = dock_top - theme::POPOVER_GAP - NUSA_ZONE_HEIGHT;
+    let room = dock_top - theme::POPOVER_GAP - top_clearance_dip;
     let height = room.min(height).max(MIN_HEIGHT);
-    let y = NUSA_ZONE_HEIGHT + (room - height).max(0.0) / 2.0;
+    let y = top_clearance_dip + (room - height).max(0.0) / 2.0;
     let px = |dips: f32| (dips * scale).round() as i32;
     let (width, height) = (px(width), (height * scale).floor() as i32);
     let left = monitor.bounds.left + (monitor.bounds.width() - width) / 2;
@@ -496,6 +503,7 @@ impl Page {
                     },
                 }
             }
+            Row::Slider(Slider::Clearance) => "Keeps popovers below top-edge bars or overlays.",
             Row::Slider(_) | Row::Presets | Row::Tint => return None,
         };
         Some((text, false))
@@ -1264,6 +1272,7 @@ fn draw_tab(painter: &mut Painter, tab: Tab, area: &RectF, is_chosen: bool, hove
         Tab::Dock => Symbol::Dock,
         Tab::Appearance => Symbol::Drop,
         Tab::ControlCenter => Symbol::Sliders,
+        Tab::Network => Symbol::Wifi(3),
         Tab::Launcher => Symbol::Search,
     };
     let color = if is_chosen || hover.is_some() {
@@ -1485,6 +1494,17 @@ fn draw_sample(canvas: &mut Canvas, panes: &[Glass], layout: &SampleLayout, samp
     x += (theme::ZONE_PAD_X - theme::CONTROL_ICON_GAP) * s;
     let line = RectF::new(x, top + 15.0 * s, 1.0, height - 30.0 * s);
     canvas.separator(&line);
+    if let Some(badge) = sample.island.badge {
+        let width = if badge.style == crate::config::NetStyle::Compact {
+            50.
+        } else {
+            64.
+        };
+        let room = RectF::new(x + theme::ZONE_PAD_X * s, top, width * s, height);
+        Painter::new(canvas).speed_badge(&room, badge);
+        x = room.right() + theme::ZONE_PAD_X * s;
+        canvas.separator(&RectF::new(x, line.y, line.w, line.h));
+    }
     let left = x + theme::ZONE_PAD_X * s;
     let room = RectF::new(
         left,
@@ -1530,7 +1550,11 @@ impl SettingsWindow {
             _icon: icon.ok(),
             queue,
         };
-        settings.place(renderer, &first_place(monitor, dock_top), monitor.dpi)?;
+        settings.place(
+            renderer,
+            &first_place(monitor, dock_top, config.top_clearance_dip),
+            monitor.dpi,
+        )?;
         Ok(settings)
     }
 
@@ -1683,7 +1707,9 @@ impl SettingsWindow {
         let attached = page.config.control_pill_style == ControlPillStyle::Attached;
         let sample_layout = picture.as_ref().map(|picture| {
             let clock = DockLook::of(&page.config).measure(renderer, SAMPLE_SCALE * self.scale);
-            sample_panes(&picture.rect, sample.items.len(), clock, attached)
+            let extra = crate::core::net_state::width(&page.config)
+                .map_or(0., |w| w + 2. * theme::ZONE_PAD_X);
+            sample_panes(&picture.rect, sample.items.len(), clock + extra, attached)
         });
         if let Some(sample_layout) = &sample_layout {
             let pane = |rect| Glass {
@@ -2289,7 +2315,8 @@ mod tests {
     }
 
     #[test]
-    fn it_opens_between_nusa_and_the_dock() {
+    fn it_opens_below_the_configured_clearance() {
+        let top_clearance_dip = 240.;
         for (dpi, height) in [
             (96, 1200),
             (120, 1200),
@@ -2306,10 +2333,10 @@ mod tests {
             };
             let scale = monitor.dpi_scale();
             let dock_top = height as f32 / scale - 68.0;
-            let place = first_place(&monitor, dock_top);
+            let place = first_place(&monitor, dock_top, top_clearance_dip);
             let (top, bottom) = (place.top as f32 / scale, place.bottom as f32 / scale);
-            assert!(top >= NUSA_ZONE_HEIGHT - 0.01, "{height} at {dpi}: {top}");
-            let room = dock_top - theme::POPOVER_GAP - NUSA_ZONE_HEIGHT;
+            assert!(top >= top_clearance_dip - 0.01, "{height} at {dpi}: {top}");
+            let room = dock_top - theme::POPOVER_GAP - top_clearance_dip;
             if room >= MIN_HEIGHT {
                 assert!(bottom <= dock_top - theme::POPOVER_GAP + 0.01);
                 let wanted = room.min(SIZE.1);
@@ -2589,6 +2616,7 @@ mod tests {
         let queue = Rc::new(EventQueue::default());
         let monitor = primary_monitor();
         let island = IslandContent {
+            badge: None,
             controls: [Symbol::Wifi(3), Symbol::Volume(2), Symbol::Sliders],
             power: Power::default(),
             shows_percent: false,

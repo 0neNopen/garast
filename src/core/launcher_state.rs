@@ -113,8 +113,8 @@ fn has_word(text: &str, start: &str) -> bool {
         .any(|word| word.starts_with(start))
 }
 
-/// The same for a compound such as `AcerCareCenter`, where a word may also go on in the
-/// next one: `care`, and `acercare`.
+/// The same for a compound such as `AcmeCareCenter`, where a word may also go on in the
+/// next one: `care`, and `acmecare`.
 fn has_part(compound: &str, start: &[char]) -> bool {
     let lower = lowercase(compound);
     let mut starts = word_starts(compound).into_iter();
@@ -209,7 +209,7 @@ impl Query {
         better(own, self.fit_words(entry))
     }
 
-    /// Compares it with what its maker calls a packaged app: `AcerCareCenterS` for Care
+    /// Compares it with what its maker calls a packaged app: `AcmeCareCenterS` for Care
     /// Center. The maker alone is not enough.
     fn fit_package(&self, app: &PinnedApp) -> Option<Score> {
         let (maker, package) = package_of(app)?;
@@ -273,7 +273,7 @@ fn is_packaged(app: &PinnedApp) -> bool {
     app.aumid.as_deref().is_some_and(|id| id.contains('!'))
 }
 
-/// The maker and the name of a package: `AcerIncorporated.AcerCareCenterS_48frkmn4z8aw4`.
+/// The maker and the name of a package: `AcmeIncorporated.AcmeCareCenterS_48frkmn4z8aw4`.
 fn package_of(app: &PinnedApp) -> Option<(&str, &str)> {
     let (family, _) = app.aumid.as_deref()?.split_once('!')?;
     let (name, _hash) = family.split_once('_')?;
@@ -1446,30 +1446,30 @@ mod tests {
         let installed = vec![
             packaged(
                 "Care Center",
-                "AcerInc.AcerCareCenterS_48fr!AcerCare.LightMode",
+                "AcmeInc.AcmeCareCenterS_48fr!AcmeCare.LightMode",
             ),
-            packaged("Quick Access", "AcerInc.QuickAccess_48fr!QuickAccessApp"),
+            packaged("Quick Access", "AcmeInc.QuickAccess_48fr!QuickAccessApp"),
             packaged(
                 "Media Player",
                 "Microsoft.ZuneMusic_8wek!Microsoft.ZuneMusic",
             ),
-            app("Acer Jumpstart", "C:\\Acer\\wall.exe"),
+            app("Acme Jumpstart", "C:\\Acme\\wall.exe"),
         ];
         let mut state = LauncherState::default();
         state.set_apps(&[], Arc::new(installed));
         for query in [
             "care center",
             "care",
-            "acer care",
-            "acercare",
-            "Acer Care Center",
+            "acme care",
+            "acmecare",
+            "Acme Care Center",
         ] {
             assert_eq!(found(&mut state, query)[0], "Care Center", "{query}");
         }
         assert_eq!(found(&mut state, "zune"), ["Media Player"]);
-        assert_eq!(found(&mut state, "acer quick"), ["Quick Access"]);
-        let acer = found_apps(&mut state, "acer");
-        assert_eq!(acer, ["Acer Jumpstart", "Care Center"], "names come first");
+        assert_eq!(found(&mut state, "acme quick"), ["Quick Access"]);
+        let acme = found_apps(&mut state, "acme");
+        assert_eq!(acme, ["Acme Jumpstart", "Care Center"], "names come first");
         // The maker alone would list half of the PC.
         assert!(found(&mut state, "microsoft")
             .iter()
@@ -1481,7 +1481,7 @@ mod tests {
     fn a_shortcut_with_an_id_is_still_known_by_its_program() {
         let shortcut = PinnedApp {
             aumid: Some("Hermes.Client.Jumpstart".into()),
-            ..app("Acer Jumpstart", "C:\\Acer\\wall.exe")
+            ..app("Acme Jumpstart", "C:\\Acme\\wall.exe")
         };
         assert_eq!(program_of(&shortcut), "wall");
     }

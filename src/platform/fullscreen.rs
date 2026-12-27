@@ -18,7 +18,7 @@ use super::win_tracker::visible_frame;
 use super::window::{rect_px, MonitorInfo, TASKBAR_MIN_INSET};
 use super::{
     file_name_lower, open_process_for_query, process_image_path, window_class, window_id,
-    window_process_id, NUSA_EXE,
+    window_process_id,
 };
 use crate::core::geometry::RectPx;
 
@@ -42,7 +42,7 @@ pub struct WindowFacts {
 pub enum ForegroundKind {
     /// The desktop itself: nothing covers the dock.
     Desktop,
-    /// Start, Alt+Tab, the taskbar, Nusa or our own windows. They come and go
+    /// Start, Alt+Tab, the taskbar, excluded apps or our own windows. They come and go
     /// on top of the real foreground window, so the last verdict stays valid.
     Transient,
     App,
@@ -62,8 +62,14 @@ const SHELL_CLASSES: [&str; 8] = [
     "ForegroundStaging",
 ];
 
-pub fn classify_foreground(class: &str, exe_name: &str, own_process: bool) -> ForegroundKind {
-    if own_process || exe_name == NUSA_EXE || SHELL_CLASSES.contains(&class) {
+pub fn classify_foreground(
+    class: &str,
+    exe_name: &str,
+    own_process: bool,
+    excluded: &[String],
+) -> ForegroundKind {
+    if own_process || crate::config::excluded(excluded, exe_name) || SHELL_CLASSES.contains(&class)
+    {
         ForegroundKind::Transient
     } else if DESKTOP_CLASSES.contains(&class) {
         ForegroundKind::Desktop
@@ -108,13 +114,13 @@ pub struct Environment {
 }
 
 /// Classifies the window that has the focus now. `None` while no window has it.
-pub fn foreground_kind() -> Option<ForegroundKind> {
+pub fn foreground_kind(excluded: &[String]) -> Option<ForegroundKind> {
     // SAFETY: no preconditions.
     let foreground = unsafe { GetForegroundWindow() };
-    (!foreground.is_invalid()).then(|| kind_of(foreground))
+    (!foreground.is_invalid()).then(|| kind_of(foreground, excluded))
 }
 
-fn kind_of(window: HWND) -> ForegroundKind {
+fn kind_of(window: HWND, excluded: &[String]) -> ForegroundKind {
     let pid = window_process_id(window);
     let exe = open_process_for_query(pid)
         .and_then(|process| process_image_path(&process))
@@ -122,12 +128,16 @@ fn kind_of(window: HWND) -> ForegroundKind {
         .unwrap_or_default();
     // SAFETY: no preconditions.
     let own = pid == unsafe { GetCurrentProcessId() };
-    classify_foreground(&window_class(window), &exe, own)
+    classify_foreground(&window_class(window), &exe, own, excluded)
 }
 
 /// Inspects the foreground window. `None` means that the previous verdict still
 /// holds. `dock` is the resting pill in screen pixels.
-pub fn probe_foreground(monitor: &MonitorInfo, dock: &RectPx) -> Option<Environment> {
+pub fn probe_foreground(
+    monitor: &MonitorInfo,
+    dock: &RectPx,
+    excluded: &[String],
+) -> Option<Environment> {
     // SAFETY: read-only window queries with valid out pointers. A window that
     // is destroyed meanwhile makes them fail, which is handled below.
     unsafe {
@@ -135,7 +145,7 @@ pub fn probe_foreground(monitor: &MonitorInfo, dock: &RectPx) -> Option<Environm
         if foreground.is_invalid() {
             return None;
         }
-        match kind_of(foreground) {
+        match kind_of(foreground, excluded) {
             ForegroundKind::Transient => return None,
             ForegroundKind::Desktop => return Some(Environment::default()),
             ForegroundKind::App => {}
@@ -271,7 +281,7 @@ mod tests {
     #[test]
     fn foreground_windows_are_classified() {
         use ForegroundKind::*;
-        let kind = |class, exe| classify_foreground(class, exe, false);
+        let kind = |class, exe| classify_foreground(class, exe, false, &[]);
         assert_eq!(kind("Progman", "explorer.exe"), Desktop);
         assert_eq!(kind("WorkerW", "explorer.exe"), Desktop);
         for class in [
@@ -283,8 +293,20 @@ mod tests {
         ] {
             assert_eq!(kind(class, "explorer.exe"), Transient, "{class}");
         }
-        assert_eq!(kind("NusaNotch", "nusa.exe"), Transient);
-        assert_eq!(classify_foreground("Any", "rust-dock.exe", true), Transient);
+        assert_eq!(kind("Overlay", "example-overlay.exe"), App);
+        assert_eq!(
+            classify_foreground(
+                "Overlay",
+                "example-overlay.exe",
+                false,
+                &["EXAMPLE-overlay.exe".into()]
+            ),
+            Transient
+        );
+        assert_eq!(
+            classify_foreground("Any", "rust-dock.exe", true, &[]),
+            Transient
+        );
         assert_eq!(kind("CabinetWClass", "explorer.exe"), App);
         assert_eq!(kind("Chrome_WidgetWin_1", "brave.exe"), App);
     }

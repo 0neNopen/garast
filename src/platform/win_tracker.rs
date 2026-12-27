@@ -54,7 +54,7 @@ use super::window::{
 };
 use super::{
     file_name_lower, flyout, hwnd, open_process_for_query, process_image_path, window_class,
-    window_id, window_process_id, NUSA_EXE,
+    window_id, window_process_id,
 };
 use crate::core::app_identity::{
     is_browser, is_packaged, is_private, own_app, Identities, WindowIdentity,
@@ -82,7 +82,7 @@ pub struct WindowTraits {
     pub own_process: bool,
 }
 
-pub fn is_dock_window(traits: &WindowTraits) -> bool {
+pub fn is_dock_window(traits: &WindowTraits, excluded: &[String]) -> bool {
     const SHELL_CLASSES: [&str; 5] = [
         "Progman",
         "WorkerW",
@@ -100,7 +100,7 @@ pub fn is_dock_window(traits: &WindowTraits) -> bool {
         && traits.width > 0
         && traits.height > 0
         && !traits.own_process
-        && traits.exe_name != NUSA_EXE
+        && !crate::config::excluded(excluded, &traits.exe_name)
         && traits.exe_name != "rust-dock.exe"
         && !SHELL_CLASSES.contains(&traits.class.as_str())
 }
@@ -234,7 +234,7 @@ fn window_aumid(window: HWND) -> Option<String> {
 }
 
 /// The text behind a reference to a resource such as `@C:\\app.dll,-100`.
-fn resolved(text: &str) -> String {
+pub(crate) fn resolved(text: &str) -> String {
     if !text.starts_with('@') {
         return text.to_owned();
     }
@@ -309,7 +309,7 @@ impl WindowTracker {
     }
 
     /// All dock windows in z-order, most recently used first.
-    pub fn enumerate(&mut self) -> Vec<RunningWindow> {
+    pub fn enumerate(&mut self, excluded: &[String]) -> Vec<RunningWindow> {
         unsafe extern "system" fn collect(window: HWND, list: LPARAM) -> BOOL {
             // SAFETY: `list` is the vector passed to `EnumWindows` below.
             unsafe { (*(list.0 as *mut Vec<HWND>)).push(window) };
@@ -323,7 +323,7 @@ impl WindowTracker {
 
         let windows: Vec<RunningWindow> = handles
             .into_iter()
-            .filter_map(|window| self.describe(window))
+            .filter_map(|window| self.describe(window, excluded))
             .collect();
         let seen: HashSet<WindowId> = windows.iter().map(|w| w.id).collect();
         self.identities.retain(|id, _| seen.contains(id));
@@ -331,7 +331,7 @@ impl WindowTracker {
         windows
     }
 
-    fn describe(&mut self, window: HWND) -> Option<RunningWindow> {
+    fn describe(&mut self, window: HWND, excluded: &[String]) -> Option<RunningWindow> {
         // Cheap checks first: most windows are invisible helpers.
         // SAFETY: read-only queries. A window that vanishes reads as hidden.
         let (visible, owned, ex_style) = unsafe {
@@ -372,7 +372,10 @@ impl WindowTracker {
             own_process: pid == unsafe { GetCurrentProcessId() },
             class,
         };
-        if !is_dock_window(&traits) {
+        if !is_dock_window(&traits, excluded)
+            || (identity.pid != identity.app_pid
+                && crate::config::excluded(excluded, "ApplicationFrameHost.exe"))
+        {
             return None;
         }
         self.identities.insert(id, identity.clone());
@@ -1125,12 +1128,21 @@ mod tests {
 
     #[test]
     fn ordinary_app_windows_are_eligible() {
-        assert!(is_dock_window(&window("Chrome_WidgetWin_1", "brave.exe")));
-        assert!(is_dock_window(&window("CabinetWClass", "explorer.exe")));
-        assert!(is_dock_window(&window(
-            "ApplicationFrameWindow",
-            "applicationframehost.exe"
-        )));
+        let overlay = window("Example", "example-overlay.exe");
+        assert!(is_dock_window(&overlay, &[]));
+        assert!(!is_dock_window(&overlay, &["EXAMPLE-Overlay.exe".into()]));
+        assert!(is_dock_window(
+            &window("Chrome_WidgetWin_1", "brave.exe"),
+            &[]
+        ));
+        assert!(is_dock_window(
+            &window("CabinetWClass", "explorer.exe"),
+            &[]
+        ));
+        assert!(is_dock_window(
+            &window("ApplicationFrameWindow", "applicationframehost.exe"),
+            &[]
+        ));
     }
 
     #[test]
@@ -1193,7 +1205,6 @@ mod tests {
                     ..app.clone()
                 },
             ),
-            ("nusa", window("Nusa", "nusa.exe")),
             ("dock", window("App", "rust-dock.exe")),
             ("desktop", window("Progman", "explorer.exe")),
             ("worker", window("WorkerW", "explorer.exe")),
@@ -1203,7 +1214,7 @@ mod tests {
                 window("Windows.UI.Core.CoreWindow", "searchhost.exe"),
             ),
         ] {
-            assert!(!is_dock_window(&traits), "{reason}");
+            assert!(!is_dock_window(&traits, &[]), "{reason}");
         }
     }
 
@@ -1213,7 +1224,7 @@ mod tests {
             ex_style: WS_EX_TOOLWINDOW.0 | WS_EX_APPWINDOW.0,
             ..window("App", "app.exe")
         };
-        assert!(is_dock_window(&traits));
+        assert!(is_dock_window(&traits, &[]));
     }
 
     #[test]
@@ -1235,7 +1246,7 @@ mod tests {
         }
     }
 
-    const TIKTOK: &str = "BytedancePte.Ltd.TikTok_6yccndn6064se!App";
+    const STORE_PLAYER: &str = "Example.Player_abc123!App";
     const EDGE: &str = "C:\\Edge\\msedge.exe";
 
     /// What `identify` finds out about a process.
@@ -1258,10 +1269,10 @@ mod tests {
     /// A tracker that knows what is installed.
     fn tracker() -> WindowTracker {
         let mut installed = Identities::default();
-        let tiktok = PinnedApp {
-            id: app_key("", Some(TIKTOK)),
-            aumid: Some(TIKTOK.into()),
-            display_name: "TikTok".into(),
+        let player = PinnedApp {
+            id: app_key("", Some(STORE_PLAYER)),
+            aumid: Some(STORE_PLAYER.into()),
+            display_name: "Player".into(),
             ..PinnedApp::default()
         };
         let edge = PinnedApp {
@@ -1270,7 +1281,7 @@ mod tests {
             display_name: "Microsoft Edge".into(),
             ..PinnedApp::default()
         };
-        installed.add(TIKTOK, &tiktok);
+        installed.add(STORE_PLAYER, &player);
         installed.add("MSEdge", &edge);
         let mut tracker = WindowTracker::default();
         tracker.set_installed(Arc::new(installed));
@@ -1280,10 +1291,10 @@ mod tests {
     #[test]
     fn a_window_of_edge_can_be_an_app_of_the_store() {
         let mut tracker = tracker();
-        let (app, is_host) = tracker.app_of(&named(TIKTOK), &process(EDGE, None), "For you");
+        let (app, is_host) = tracker.app_of(&named(STORE_PLAYER), &process(EDGE, None), "For you");
         assert_eq!(
             (&*app.display_name, app.package_id()),
-            ("TikTok", Some(TIKTOK))
+            ("Player", Some(STORE_PLAYER))
         );
         assert!(is_host, "Edge only shows it");
         let (app, is_host) = tracker.app_of(&named("MSEdge"), &process(EDGE, None), "Page");
@@ -1294,12 +1305,12 @@ mod tests {
     #[test]
     fn a_borrowed_package_identity_does_not_change_what_a_window_is() {
         let mut tracker = tracker();
-        let borrowed = process(EDGE, Some(TIKTOK));
+        let borrowed = process(EDGE, Some(STORE_PLAYER));
         let (app, is_host) = tracker.app_of(&named("MSEdge"), &borrowed, "Page");
         assert_eq!((&*app.id, app.package_id()), ("c:\\edge\\msedge.exe", None));
         assert!(!is_host);
-        let (app, is_host) = tracker.app_of(&named(TIKTOK), &borrowed, "For you");
-        assert_eq!(app.display_name, "TikTok");
+        let (app, is_host) = tracker.app_of(&named(STORE_PLAYER), &borrowed, "For you");
+        assert_eq!(app.display_name, "Player");
         assert!(is_host, "it is still nothing but a window of Edge");
     }
 

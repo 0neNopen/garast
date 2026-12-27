@@ -1,8 +1,6 @@
 //! What is playing, from the media controls of Windows.
 //!
-//! Nusa shows the media most of the time, so this is an option that is off by
-//! default. Even then, it is connected to Windows only while the Control Center is
-//! open.
+//! Media controls are optional and only connect while Control Center is open.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -386,9 +384,9 @@ mod tests {
             ("MSEdge.UserData.Profile1", "Edge"),
             ("MSEdge", "Edge"),
             ("chrome.exe", "Chrome"),
-            ("Spotify.exe", "Spotify"),
+            ("Player.exe", "Player"),
             ("C:\\Program Files\\VideoLAN\\VLC\\vlc.exe", "VLC"),
-            ("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "Spotify"),
+            ("Example.Player_abc!Player", "Player"),
             (
                 "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic",
                 "Media Player",

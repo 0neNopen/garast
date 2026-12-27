@@ -100,6 +100,8 @@ pub enum Symbol {
     Omega,
     /// It leads out of the dock.
     ArrowOut,
+    Upload,
+    Download,
     Eyedropper,
     /// A needle that holds a note. It is filled as long as it does.
     Pushpin(bool),

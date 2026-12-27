@@ -44,6 +44,7 @@ pub struct IslandFrame {
     pub controls: bool,
     /// The width of the battery at scale 1. `None` without one.
     pub battery: Option<f32>,
+    pub net_speed: Option<f32>,
     /// The width of the time and the date at scale 1. `None` without a clock.
     pub clock: Option<f32>,
 }
@@ -56,6 +57,7 @@ pub struct IslandRoom {
     pub clock: f32,
     /// The battery with its percentage. `None` on a PC without one.
     pub battery: Option<f32>,
+    pub net_speed: Option<f32>,
 }
 
 /// Everything about the dock that does not depend on the apps in it.
@@ -78,10 +80,12 @@ impl DockFrame {
             style: config.control_pill_style,
             tray: config.show_tray_button,
             controls: config.enable_control_center,
+            net_speed: room.net_speed,
             battery: room.battery.filter(|_| config.show_dock_battery),
             clock: config.show_clock.then_some(room.clock),
         };
-        let has_text = island.battery.is_some() || island.clock.is_some();
+        let has_text =
+            island.net_speed.is_some() || island.battery.is_some() || island.clock.is_some();
         let has_zones = island.tray || island.controls || has_text;
         Self {
             scale: config.scale,
@@ -300,21 +304,27 @@ impl Strip {
             zones.push((DockTarget::Controls, icons.to_vec()));
         }
         let boxes = [
+            (DockTarget::NetSpeed, island.net_speed),
             (DockTarget::Battery, island.battery),
             (DockTarget::Clock, island.clock),
         ];
         for (target, width) in boxes {
-            zones.extend(width.map(|width| (target, vec![(PAD, width, ICON_REST)])));
+            let pad = if target == DockTarget::NetSpeed {
+                6.
+            } else {
+                PAD
+            };
+            zones.extend(width.map(|width| (target, vec![(pad, width, ICON_REST)])));
         }
         for (index, (target, content)) in zones.into_iter().enumerate() {
             if index > 0 {
-                self.push_divider(Part::Divider, PAD);
+                self.push_divider(Part::Divider, self.end);
             }
+            self.end = content[0].0;
             let parts = content.into_iter();
             let parts = parts.map(|(gap, w, h)| (Part::Zone(target), gap, w, h));
             self.parts.extend(parts);
         }
-        self.end = PAD;
     }
 
     /// Adds the app icons with their current sizes. While the wave passes, all
@@ -657,7 +667,11 @@ pub fn compute_dock_layout(
     let named = state.tooltip().and_then(|target| match target {
         DockTarget::App(index) => icons.get(index).copied(),
         DockTarget::Launcher => launcher,
-        DockTarget::Tray | DockTarget::Controls | DockTarget::Battery | DockTarget::Clock => {
+        DockTarget::Tray
+        | DockTarget::Controls
+        | DockTarget::NetSpeed
+        | DockTarget::Battery
+        | DockTarget::Clock => {
             let mut zones = island.iter().flat_map(|island| &island.zones);
             zones
                 .find(|zone| zone.target == target)
@@ -910,6 +924,7 @@ mod tests {
     const ROOM: IslandRoom = IslandRoom {
         clock: 38.0,
         battery: Some(64.0),
+        net_speed: None,
     };
 
     fn dock(pinned: usize, running: usize) -> DockState {
@@ -993,6 +1008,7 @@ mod tests {
             style,
             tray: zones & 1 != 0,
             controls: zones & 2 != 0,
+            net_speed: None,
             battery: ROOM.battery.filter(|_| zones & 4 != 0),
             clock: (zones & 8 != 0).then_some(ROOM.clock),
         })
@@ -1604,6 +1620,38 @@ mod tests {
         assert_eq!(some(4, desktop), None);
     }
 
+    #[test]
+    fn network_room_does_not_move_with_the_digits() {
+        for style in [Attached, Detached] {
+            for (net_speed_style, width) in [
+                (crate::config::NetStyle::Stacked, 64.),
+                (crate::config::NetStyle::Compact, 50.),
+            ] {
+                let config = Config {
+                    control_pill_style: style,
+                    net_speed_style,
+                    ..Config::default()
+                };
+                let f = DockFrame::of(
+                    &config,
+                    false,
+                    IslandRoom {
+                        net_speed: crate::core::net_state::width(&config),
+                        ..ROOM
+                    },
+                );
+                let position = |count| {
+                    layout(&dock(count, 1), &f)
+                        .zone(DockTarget::NetSpeed)
+                        .unwrap()
+                        .content[0]
+                };
+                for count in [1, 3, 6] {
+                    assert!(near(position(count).w, width * config.scale));
+                }
+            }
+        }
+    }
     /// A new percentage or the charger must not move anything.
     #[test]
     fn the_battery_has_the_room_that_it_was_given() {
@@ -1771,7 +1819,7 @@ mod tests {
             let named = match target {
                 App(index) => layout.icons[index],
                 Launcher => layout.launcher.unwrap(),
-                Tray | Controls | Battery | Clock => zone(target),
+                Tray | Controls | DockTarget::NetSpeed | Battery | Clock => zone(target),
             };
             let tooltip = layout.tooltip.unwrap();
             assert_eq!(tooltip.w, 80.0 + 22.0);

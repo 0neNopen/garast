@@ -230,7 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn it_is_in_the_middle_and_never_in_nusas_zone() {
+    fn it_is_in_the_middle_and_never_in_the_top_clearance() {
         let _live = live_test_lock();
         let _ole = OleGuard::new().unwrap();
         let mut renderer = Renderer::new().unwrap();

@@ -806,6 +806,14 @@ fn serve_radios(requests: &Requests<Message>, board: &Board<Report>) {
             (Source::Bluetooth, is_news(before.1, bluetooth)),
         ];
         before = (wifi, bluetooth);
+        let uplink = NetworkInformation::GetInternetConnectionProfile()
+            .ok()
+            .filter(|p| {
+                p.GetNetworkConnectivityLevel()
+                    .is_ok_and(|v| v != NetworkConnectivityLevel::None)
+            })
+            .and_then(|p| p.NetworkAdapter().ok()?.NetworkAdapterId().ok())
+            .map(|id| id.to_u128());
         let network = connected_network().filter(|_| wifi != Radio::Off);
         if network.is_some() {
             wifi = Radio::On; // Also if Windows does not let us switch it.
@@ -815,6 +823,7 @@ fn serve_radios(requests: &Requests<Message>, board: &Board<Report>) {
             status.wifi = wifi;
             status.bluetooth = bluetooth;
             status.network = network;
+            status.uplink = uplink;
             for (source, _) in news.into_iter().filter(|(_, is_new)| *is_new) {
                 report.changes.count(source);
             }
@@ -1298,7 +1307,7 @@ mod tests {
         for (x, left) in [(40, -12), (1900, 1920 + 12 - 234)] {
             assert_eq!(TrayAnchor { x, ..anchor }.corner(234, 114).0, left);
         }
-        // So many icons that they would reach Nusa.
+        // So many icons that they would reach the reserved screen edge.
         assert_eq!(anchor.corner(234, 1000).1, 240 - 12);
         let second = TrayAnchor {
             monitor: RectPx::new(-1920, 0, 0, 1200),

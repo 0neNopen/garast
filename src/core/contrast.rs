@@ -100,6 +100,48 @@ impl LightMap {
         }
     }
 
+    /// Project the sampled strip onto the section below it. Covered cells
+    /// have no observation. Never use the pixels of the dock itself.
+    pub fn across(&self, place: &RectPx) -> Option<f32> {
+        let left = place.left.max(self.area.left);
+        let right = place.right.min(self.area.right);
+        if left >= right || self.columns == 0 {
+            return None;
+        }
+        let mut sum = 0.;
+        let mut weight = 0.;
+        for row in self.cells.chunks(self.columns) {
+            let first = ((left - self.area.left) / Self::CELL) as usize;
+            for (i, &value) in row.iter().enumerate().skip(first) {
+                let x = self.area.left + i as i32 * Self::CELL;
+                if x >= right {
+                    break;
+                }
+                if value >= 0. {
+                    let pixels = ((x + Self::CELL).min(right) - x.max(left)) as f32;
+                    sum += pixels * value;
+                    weight += pixels;
+                }
+            }
+        }
+        (weight > 0.).then(|| sum / weight)
+    }
+
+    pub fn mask_gaps(&mut self, parts: &[RectPx]) {
+        if self.columns == 0 {
+            return;
+        }
+        for (i, value) in self.cells.iter_mut().enumerate() {
+            let x = self.area.left + (i % self.columns) as i32 * Self::CELL;
+            if !parts
+                .iter()
+                .any(|p| p.left <= x && p.right >= (x + Self::CELL).min(self.area.right))
+            {
+                *value = -1.;
+            }
+        }
+    }
+
     /// All cells that a place touches.
     fn cells_at(&self, place: &RectPx) -> Vec<f32> {
         let place = place.intersection(&self.area);

@@ -20,6 +20,10 @@ scale = 0.88
 # Space below the dock, 0.0 to 24.0. Above a visible Windows taskbar it is at
 # least 10.
 bottom_margin_dip = 6.0
+# Keep popovers below top-edge bars or overlays (0 to 300 DIPs).
+top_clearance_dip = 24.0
+# Ignore executable names in the dock and visibility checks, e.g. ["example-overlay.exe"].
+excluded_apps = []
 
 # "dodge_active", "auto_hide" or "always_visible".
 visibility_mode = "dodge_active"
@@ -105,6 +109,12 @@ clock_24h = true
 # The date below the time.
 show_dock_date = true
 
+# Live traffic while visible. Use stacked, compact or popover_only, and bytes or bits.
+show_dock_net_speed = true
+net_speed_style = "stacked"
+net_speed_unit = "bytes"
+net_speed_dim_idle = true
+
 # The battery on the island, and its charge in percent beside it. A PC without a
 # battery shows neither.
 show_dock_battery = true
@@ -114,7 +124,7 @@ dock_battery_percent = false
 # dots, or two cards that "flip". The button in the calendar changes it as well.
 calendar_clock_style = "clean"
 
-# Media controls in the Control Center. Nusa has its own.
+# Media controls in the Control Center. Disabled by default.
 control_center_media = false
 
 # A glass pill above the dock when the volume, the microphone, the brightness, Wi-Fi
@@ -158,6 +168,30 @@ impl Choice for VisibilityMode {
         ("auto_hide", Self::AutoHide),
         ("always_visible", Self::AlwaysVisible),
     ];
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum NetStyle {
+    #[default]
+    Stacked,
+    Compact,
+    PopoverOnly,
+}
+impl Choice for NetStyle {
+    const NAMES: &'static [(&'static str, Self)] = &[
+        ("stacked", Self::Stacked),
+        ("compact", Self::Compact),
+        ("popover_only", Self::PopoverOnly),
+    ];
+}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum NetUnit {
+    #[default]
+    Bytes,
+    Bits,
+}
+impl Choice for NetUnit {
+    const NAMES: &'static [(&'static str, Self)] = &[("bytes", Self::Bytes), ("bits", Self::Bits)];
 }
 
 /// The color of text and symbols on the glass.
@@ -280,6 +314,8 @@ pub fn format_rgb(rgb: u32) -> String {
 pub struct Config {
     pub scale: f32,
     pub bottom_margin_dip: f32,
+    pub top_clearance_dip: f32,
+    pub excluded_apps: Vec<String>,
     pub visibility_mode: VisibilityMode,
     pub magnification_enabled: bool,
     pub magnification_scale: f32,
@@ -307,6 +343,10 @@ pub struct Config {
     pub control_pill_style: ControlPillStyle,
     pub show_tray_button: bool,
     pub enable_control_center: bool,
+    pub show_dock_net_speed: bool,
+    pub net_speed_style: NetStyle,
+    pub net_speed_unit: NetUnit,
+    pub net_speed_dim_idle: bool,
     pub show_dock_battery: bool,
     pub dock_battery_percent: bool,
     pub show_clock: bool,
@@ -324,6 +364,8 @@ impl Default for Config {
         Self {
             scale: 0.88,
             bottom_margin_dip: theme::DOCK_BOTTOM_MARGIN,
+            top_clearance_dip: 24.,
+            excluded_apps: Vec::new(),
             visibility_mode: VisibilityMode::default(),
             magnification_enabled: true,
             magnification_scale: 1.32,
@@ -349,6 +391,10 @@ impl Default for Config {
             control_pill_style: ControlPillStyle::default(),
             show_tray_button: true,
             enable_control_center: true,
+            show_dock_net_speed: true,
+            net_speed_style: NetStyle::Stacked,
+            net_speed_unit: NetUnit::Bytes,
+            net_speed_dim_idle: true,
             show_dock_battery: true,
             dock_battery_percent: false,
             show_clock: true,
@@ -361,6 +407,20 @@ impl Default for Config {
             debug_log: false,
         }
     }
+}
+
+/// Exclusions are executable names, including the extension, never substrings or paths.
+pub fn excluded(names: &[String], program: &str) -> bool {
+    if names.is_empty() {
+        return false;
+    }
+    let name = program
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    !name.is_empty() && names.iter().any(|n| n.trim().to_lowercase() == name)
 }
 
 impl Config {
@@ -394,6 +454,15 @@ impl Config {
         let text = |key: &str, default: String| string(key).map_or(default, str::to_owned);
         Ok(Self {
             scale: number("scale", defaults.scale, 0.70, 1.40),
+            top_clearance_dip: number("top_clearance_dip", defaults.top_clearance_dip, 0., 300.),
+            excluded_apps: table
+                .get("excluded_apps")
+                .and_then(toml::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(toml::Value::as_str)
+                .map(str::to_owned)
+                .collect(),
             bottom_margin_dip: number("bottom_margin_dip", defaults.bottom_margin_dip, 0.0, 24.0),
             visibility_mode: choice(string("visibility_mode"), defaults.visibility_mode),
             magnification_enabled: flag("magnification_enabled", defaults.magnification_enabled),
@@ -433,6 +502,10 @@ impl Config {
             control_pill_style: choice(string("control_pill_style"), defaults.control_pill_style),
             show_tray_button: flag("show_tray_button", defaults.show_tray_button),
             enable_control_center: flag("enable_control_center", defaults.enable_control_center),
+            show_dock_net_speed: flag("show_dock_net_speed", defaults.show_dock_net_speed),
+            net_speed_style: choice(string("net_speed_style"), defaults.net_speed_style),
+            net_speed_unit: choice(string("net_speed_unit"), defaults.net_speed_unit),
+            net_speed_dim_idle: flag("net_speed_dim_idle", defaults.net_speed_dim_idle),
             show_dock_battery: flag("show_dock_battery", defaults.show_dock_battery),
             dock_battery_percent: flag("dock_battery_percent", defaults.dock_battery_percent),
             show_clock: flag("show_clock", defaults.show_clock),
@@ -461,6 +534,17 @@ impl Config {
         let flag = |flag: bool| flag.to_string();
         vec![
             ("scale", number(self.scale)),
+            ("top_clearance_dip", number(self.top_clearance_dip)),
+            (
+                "excluded_apps",
+                toml::Value::Array(
+                    self.excluded_apps
+                        .iter()
+                        .map(|s| toml::Value::from(s.as_str()))
+                        .collect(),
+                )
+                .to_string(),
+            ),
             ("bottom_margin_dip", number(self.bottom_margin_dip)),
             ("visibility_mode", text(self.visibility_mode.as_str())),
             ("magnification_enabled", flag(self.magnification_enabled)),
@@ -493,6 +577,10 @@ impl Config {
             ("control_pill_style", text(self.control_pill_style.as_str())),
             ("show_tray_button", flag(self.show_tray_button)),
             ("enable_control_center", flag(self.enable_control_center)),
+            ("show_dock_net_speed", flag(self.show_dock_net_speed)),
+            ("net_speed_style", text(self.net_speed_style.as_str())),
+            ("net_speed_unit", text(self.net_speed_unit.as_str())),
+            ("net_speed_dim_idle", flag(self.net_speed_dim_idle)),
             ("show_dock_battery", flag(self.show_dock_battery)),
             ("dock_battery_percent", flag(self.dock_battery_percent)),
             ("show_clock", flag(self.show_clock)),
@@ -638,6 +726,32 @@ pub fn data_dir() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn clearance_and_exclusions_survive_unknown_keys() {
+        let defaults = Config::default();
+        assert_eq!(defaults.top_clearance_dip, 24.);
+        assert!(defaults.excluded_apps.is_empty());
+        let config=Config::parse("unused_legacy_key=1\ntop_clearance_dip=350\nexcluded_apps=['Example-overlay.EXE','Two.exe']").unwrap();
+        assert_eq!(config.top_clearance_dip, 300.);
+        assert_eq!(
+            Config::parse("top_clearance_dip=-3")
+                .unwrap()
+                .top_clearance_dip,
+            0.
+        );
+        assert!(excluded(
+            &config.excluded_apps,
+            r"C:\Bin\example-overlay.exe"
+        ));
+        assert!(!excluded(&config.excluded_apps, "example-overlay.exe.bak"));
+        let text = config
+            .entries()
+            .iter()
+            .map(|(k, v)| format!("{k} = {v}\n"))
+            .collect::<String>();
+        assert_eq!(Config::parse(&text).unwrap(), config);
+    }
+
     use super::*;
 
     #[test]
@@ -664,6 +778,8 @@ mod tests {
     const EVERY_KEY: &str = r##"
 scale = 1.2
 bottom_margin_dip = 12
+top_clearance_dip = 150
+excluded_apps = ["example-overlay.exe"]
 visibility_mode = "auto_hide"
 magnification_enabled = false
 magnification_scale = 1.3
@@ -688,6 +804,10 @@ minimize_animation = false
 control_pill_style = "detached"
 show_tray_button = false
 enable_control_center = false
+show_dock_net_speed = false
+net_speed_style = "compact"
+net_speed_unit = "bits"
+net_speed_dim_idle = false
 show_dock_battery = false
 dock_battery_percent = true
 show_clock = false
@@ -705,6 +825,8 @@ debug_log = true
         Config {
             scale: 1.2,
             bottom_margin_dip: 12.0,
+            top_clearance_dip: 150.,
+            excluded_apps: vec!["example-overlay.exe".into()],
             visibility_mode: VisibilityMode::AutoHide,
             magnification_enabled: false,
             magnification_scale: 1.3,
@@ -729,6 +851,10 @@ debug_log = true
             control_pill_style: ControlPillStyle::Detached,
             show_tray_button: false,
             enable_control_center: false,
+            show_dock_net_speed: false,
+            net_speed_style: NetStyle::Compact,
+            net_speed_unit: NetUnit::Bits,
+            net_speed_dim_idle: false,
             show_dock_battery: false,
             dock_battery_percent: true,
             show_clock: false,
@@ -805,8 +931,8 @@ magnification_enabled = true
 magnification_scale = 1.5
 glass_opacity = 0.2
 hide_windows_taskbar = true
-# Reserved for the Phase 2 menu bar: clearance around Nusa's notch.
-nusa_center_gap_dip = 340.0
+# A key from an old configuration.
+legacy_center_gap_dip = 340.0
 debug_log = true
 "#;
         let expected = Config {

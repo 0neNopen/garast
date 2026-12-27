@@ -1,11 +1,11 @@
 # rust-dock
 
-A pure-native **Windows 11 Clear Liquid Glass Dockbar & Unified Center-Axis Shell Replacement** written in **Rust** — designed to coexist seamlessly beneath **Nusa** (`nusa.exe`) at the top-center notch while replacing the default Windows Taskbar, Quick Settings, and Start Menu with clear frosted glass, smooth icon magnification, live window previews, a modular Liquid Glass Control Center, an App Launcher / Spotlight, and an on-demand visual Settings GUI with `< 30 MB` idle RAM, zero Windhawk, and zero WebView2.
+A standalone, open-source dock and desktop shell replacement for Windows 11. Written in Rust, it combines live glass, a launcher, window previews and a modular Control Center in a single native interface.
 
 ## Why `rust-dock`?
 
-- **Unified Center-Axis Symmetry with Nusa:** **Nusa** (`~18 MB`) owns the top-center notch and File Shelf (`y = 0..240 DIP`). `rust-dock` keeps the top edge completely uncluttered and centers everything else cleanly at the bottom axis — Main Dock Pill + anti-wobble Mini Control Island + centered Liquid Glass popovers.
-- **Real Clear Liquid Glass (Zero WebView2 / Zero Windhawk):** Built directly on `windows-rs` (`0.62`), Win32, `Windows.UI.Composition` (`CreateBackdropBrush` -> light Gaussian blur -> saturation), Direct2D/DirectWrite, and `taffy` Flexbox. `dwm.exe` blurs the live desktop behind the glass with zero screen capture, sustaining **< 30 MB idle Working Set**, **0.0% idle CPU**, and **0 child browser processes** on 8 GB RAM laptops (tested on Acer Aspire A514-56P, Intel Iris Xe, Windows 11 26H2).
+- **Bottom-centered layout.** A stable status island sits beside pinned and running apps. Settings → Dock reserves space above popovers for top-edge bars.
+- **Native rendering.** Win32 and Windows.UI.Composition provide the window system and blurred backdrop. Direct2D, DirectWrite and taffy draw and arrange the controls. The target on 8 GB PCs is under 30 MB idle working set with no browser processes.
 - **Crash-Safe Windows Taskbar Replacement:** Optionally hides `Shell_TrayWnd` backed by a detached trampoline watchdog (`rust-dock-watchdog.exe`) that restores the Windows taskbar in `< 60 ms` even after `taskkill /T /F` or a crash.
 - **Anti-AI-Slop Visual Craft:** Restrained Clear Liquid Glass with crisp 1px specular rims, modular floating pills, pure Direct2D vector chrome iconography, adaptive `Auto / Dark / Light` contrast, and critically damped spring physics — zero neon defaults, zero glowing halos, zero emoji UI chrome.
 
@@ -15,7 +15,7 @@ Every file below is written so either a human developer or another AI coding age
 
 | File | Purpose |
 | :--- | :--- |
-| [`PRD.md`](PRD.md) | Product Requirements Document — vision, target hardware, Center-Axis Nusa coexistence contract, Phase 1–3 specs, non-goals, and acceptance criteria. |
+| [`PRD.md`](PRD.md) | Product Requirements Document — vision, target hardware, screen clearance and exclusions, Phase 1–3 specs, non-goals, and acceptance criteria. |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Technical architecture — Clear Liquid Glass pipeline (`CreateBackdropBrush` + Direct2D), multi-pane lazy popovers, on-demand native Settings GUI, crash-safe taskbar watchdog, and mandatory Win32/COM safety rules. |
 | [`DESIGN_SYSTEM.md`](DESIGN_SYSTEM.md) | Anti-AI-Slop Clear Liquid Glass design specification — color tokens, modular Control Center pills, adaptive contrast, dock proportions, typography, and banned patterns. |
 | [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) | Step-by-step TDD implementation plan across Phase 1 (shipped) and Phase 2–3 with module boundaries, interfaces, tests, and verification gates. |
@@ -77,7 +77,7 @@ cargo build --release
   - **The Clock of the Calendar on the Dock:** `Clean`, `Pixel Matrix` or `Flip Glass`, with or without the date, in a room that never changes its width.
   - **Clipboard & Input Hub (`Alt+V`, optionally `Win+V`):** `Clipboard` with texts and pictures, `Emoji` in the 3D look of Windows 11, `Kaomoji` and `Symbols`, with search, sections and what was used last. One click pastes. `GIF ↗` hands over to Windows.
 - **Phase 3D (Shipped @ `22ea045` — True PWA Identity, Split-Pane Launcher, Persistent Pinned Clips & Safe `End task`):** `1.80 MiB` binary, `931/931` tests passing, `< 1 MB` Working Set 6 s after the launcher or the clipboard is closed, `0 ms` idle CPU.
-  - **Web Apps Are Apps:** TikTok from the Microsoft Store and the web apps of Brave, Chrome and Edge have their own icon, name and pin on the dock, and start in their own window instead of their browser.
+  - **Web Apps Are Apps:** A Store web app and the web apps of Brave, Chrome and Edge have their own icon, name and pin on the dock, and start in their own window instead of their browser.
   - **Full Menu for Every App:** `New window`, `Pin to dock`, `Run as administrator`, `Open file location`, `Close window` and a red two-click `End task` that also ends what runs in the background, but never Windows itself or the browser behind a web app.
   - **Quick Hands:** Middle click for another window, wheel for the volume, middle click to mute, and up to three dots for the windows of an app.
   - **Launcher in Two Columns:** Tabs for apps, settings and files, a best match, groups, and a card with everything that can be done with the result. A right click opens the same as a menu, also on the grid of apps.
@@ -87,3 +87,22 @@ cargo build --release
   - **Window Overview (``Alt+` ``, optionally `Win+Tab`):** Every window at once with its own proportions, minimized ones as well, and found by typing.
   - **Windows Flow Into the Dock (`minimize_animation`):** A minimized window becomes a stream of glass that ends in its icon, and comes back out of it. No gap before it, no trace after it, and the setting of Windows is back even after `taskkill /T /F`.
   - **Quick Exit & Private Pins:** The dock is out of sight at once and has ended in less than `200 ms` (later only while the disk of the PC does not answer), and pinned texts, notes and pictures are encrypted for the Windows account of the user.
+
+## Phase 5 · Network, Sound and placement
+
+Click the speed indicator to see the last 30 seconds of traffic and the link speed on the Wi-Fi page. The two rows show download above upload. The meter reads local interface counters and generates no test traffic. Link speed is the negotiated adapter rate. It can be much higher than the current transfer rate.
+
+In **Settings → Network**, select **Compact** for the busier direction or **Popover only** to reclaim the entire slot. The switch and style affect the dock only. The Wi-Fi page remains available through Control Center.
+
+In **Settings → Dock**, set **Top screen clearance** from 0 to 300 DIPs. To ignore a process in window lists and visibility checks, list its executable name in the configuration file. Matching is case insensitive.
+
+```toml
+show_dock_net_speed = true
+net_speed_style = "stacked" # stacked, compact, popover_only
+net_speed_unit = "bytes"    # bytes, bits
+net_speed_dim_idle = true
+top_clearance_dip = 24.0
+excluded_apps = []          # e.g. ["example-overlay.exe"]
+```
+
+Sound uses the same application names and icons as the dock. If a browser shares one audio session with several apps, the mixer uses a unique active media identity when available. A combined name means that the volume slider affects a shared session. Automatic contrast follows the desktop separately under each dock section.

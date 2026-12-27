@@ -232,7 +232,7 @@ fn shown_name(path: &Path) -> Option<String> {
 }
 
 /// Whether Squirrel has installed the program behind a shortcut. It has an ID like
-/// `com.squirrel.Discord.Discord`, and its updater is beside it.
+/// `com.squirrel.Chat.Chat`, and its updater is beside it.
 fn is_squirrel(link: &Shortcut) -> bool {
     let has_id = link.aumid.as_deref().is_some_and(|id| {
         let id = id.to_lowercase();
@@ -475,7 +475,7 @@ mod tests {
             ("Release Notes", "C:\\Git\\ReleaseNotes.html", ""),
             ("View README", "C:\\Greenfoot\\README.TXT", ""),
             ("Uninstall XAMPP", "C:\\xampp\\uninstall.exe", ""),
-            ("Remove Telegram", "C:\\Telegram\\unins000.exe", ""),
+            ("Remove Messenger", "C:\\Messenger\\unins000.exe", ""),
             (
                 "Uninstall Node.js",
                 "C:\\Windows\\System32\\msiexec.exe",
@@ -639,13 +639,13 @@ mod tests {
         assert_eq!(list(&installed), expected);
     }
 
-    /// WhatsApp was a program once, and is in the store now.
+    /// Messenger was a program once, and is in the store now.
     #[test]
     fn what_squirrel_has_left_behind_makes_room_for_the_app_of_the_store() {
         let store = Listed {
             app: PinnedApp {
                 aumid: Some("Whats_x!App".into()),
-                ..app("aumid:whats_x!app", "WhatsApp", "")
+                ..app("aumid:messenger_x!app", "Messenger", "")
             },
             aumid: Some("Whats_x!App".into()),
             is_squirrel: false,
@@ -654,16 +654,16 @@ mod tests {
             let target = format!("C:\\Local\\{name}\\{name}.exe");
             listed(name, &target, "", Some(id))
         };
-        let left_over = old("WhatsApp", "com.squirrel.WhatsApp.WhatsApp");
-        let discord = old("Discord", "com.squirrel.Discord.Discord");
-        let installed = of(vec![store.clone(), left_over.clone(), discord.clone()]);
+        let left_over = old("Messenger", "com.squirrel.Messenger.Messenger");
+        let chat = old("Chat", "com.squirrel.Chat.Chat");
+        let installed = of(vec![store.clone(), left_over.clone(), chat.clone()]);
         let names: Vec<_> = list(&installed).into_iter().map(|(name, _)| name).collect();
-        assert_eq!(names, ["Discord", "WhatsApp"]);
+        assert_eq!(names, ["Chat", "Messenger"]);
         assert!(installed.apps[1].aumid.is_some(), "the one of the store");
         // Without that, it is the only one. And two real apps may share a name.
-        let installed = of(vec![left_over, discord]);
+        let installed = of(vec![left_over, chat]);
         assert_eq!(installed.apps.len(), 2);
-        let desktop = listed("WhatsApp", "C:\\Other\\WhatsApp.exe", "", None);
+        let desktop = listed("Messenger", "C:\\Other\\Messenger.exe", "", None);
         assert_eq!(of(vec![store, desktop]).apps.len(), 2);
     }
 

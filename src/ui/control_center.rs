@@ -197,6 +197,8 @@ pub enum Command {
 /// Everything that the cards show.
 #[derive(Debug, Clone, Copy)]
 pub struct Content<'a> {
+    pub speed: crate::core::net_state::Live,
+    pub unit: crate::config::NetUnit,
     pub status: &'a SystemStatus,
     pub power: &'a PowerState,
     /// `None` if the settings do not want a media card.
@@ -1008,6 +1010,19 @@ impl Panel {
                 Card::Settings => painter.button(rect, Symbol::Settings, None, "Settings"),
                 Card::Wifi => {
                     let (symbol, detail) = (wifi_symbol(status), wifi_detail(status));
+                    let live = content.speed;
+                    let speed;
+                    let detail = if live.wifi && live.down.max(live.up) >= 8000 {
+                        let peak = live.down.max(live.up);
+                        let direction = if live.down >= live.up { "Down" } else { "Up" };
+                        speed = format!(
+                            "{direction} {}",
+                            crate::core::net_state::rate(peak, content.unit, true)
+                        );
+                        &speed
+                    } else {
+                        detail
+                    };
                     painter.switch(rect, symbol, "Wi-Fi", detail, status.wifi == Radio::On);
                 }
                 Card::Bluetooth => {
@@ -1093,7 +1108,13 @@ pub struct ControlCenter {
 fn rows<'a>(view: ControlView, content: &Content<'a>, prompt: &'a Prompt, knob: f32) -> Rows<'a> {
     match view {
         ControlView::Main => Rows::new(),
-        ControlView::WiFi => wifi::rows(content.status, content.networks, prompt),
+        ControlView::WiFi => {
+            let mut rows = wifi::rows(content.status, content.networks, prompt);
+            if content.status.uplink.is_some() {
+                rows.insert(0, Box::new(wifi::Throughput(content.speed, content.unit)));
+            }
+            rows
+        }
         ControlView::Bluetooth => bluetooth::rows(content.status, content.devices),
         ControlView::Sound => sound::rows(content.sounds),
         ControlView::Battery => battery::rows(content.power, knob),
@@ -1439,6 +1460,8 @@ mod tests {
             },
         };
         Content {
+            speed: Default::default(),
+            unit: Default::default(),
             status,
             power: &NO_BATTERY,
             media,
@@ -1639,7 +1662,7 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_stays_out_of_nusas_zone() {
+    fn the_panel_stays_out_of_the_top_clearance() {
         for dpi in [96, 120, 144] {
             for scale in [0.85, 1.0, 1.5] {
                 for height in [1600, 1200, 1080, 900] {

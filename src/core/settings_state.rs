@@ -29,7 +29,7 @@ pub const PRESETS: [Preset; 4] = [
         ink: TextColorMode::Auto,
     },
     Preset {
-        name: "Simple Island Frost",
+        name: "Frosted Glass",
         tint: 0xFFFFFF,
         opacity: 0.18,
         blur: 4.5,
@@ -96,6 +96,8 @@ pub enum Switch {
     ControlCenter,
     Tray,
     /// The battery on the dock, and its percentage.
+    NetSpeed,
+    NetDim,
     Battery,
     BatteryPercent,
     Clock,
@@ -123,7 +125,7 @@ pub enum Switch {
 }
 
 impl Switch {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 24] = [
         Self::Autostart,
         Self::HideTaskbar,
         Self::DebugLog,
@@ -131,6 +133,8 @@ impl Switch {
         Self::AdaptiveContrast,
         Self::ControlCenter,
         Self::Tray,
+        Self::NetSpeed,
+        Self::NetDim,
         Self::Battery,
         Self::BatteryPercent,
         Self::Clock,
@@ -157,6 +161,8 @@ impl Switch {
             Self::AdaptiveContrast => &mut config.adaptive_auto_contrast,
             Self::ControlCenter => &mut config.enable_control_center,
             Self::Tray => &mut config.show_tray_button,
+            Self::NetSpeed => &mut config.show_dock_net_speed,
+            Self::NetDim => &mut config.net_speed_dim_idle,
             Self::Battery => &mut config.show_dock_battery,
             Self::BatteryPercent => &mut config.dock_battery_percent,
             Self::Clock => &mut config.show_clock,
@@ -195,6 +201,8 @@ impl Switch {
             Self::AdaptiveContrast => "Adaptive contrast",
             Self::ControlCenter => "Control Center",
             Self::Tray => "Button for hidden icons",
+            Self::NetSpeed => "Network speed on the dock",
+            Self::NetDim => "Dim while idle",
             Self::Battery => "Battery on the dock",
             Self::BatteryPercent => "Battery percentage",
             Self::Clock => "Clock and calendar",
@@ -225,8 +233,10 @@ impl Switch {
                 Some("Wi-Fi, volume and quick toggles on the Mini Control Island.")
             }
             Self::Tray => Some("Shows the tray icons that Windows hides."),
+            Self::NetSpeed => Some("Click the indicator to open the Wi-Fi page."),
+            Self::NetDim => Some("Softens the indicator below 1 KB/s."),
             Self::Battery => Some("Opens Battery & Power. Hidden on a PC without a battery."),
-            Self::Media => Some("Off by default, because Nusa has media controls."),
+            Self::Media => Some("Shows now-playing media controls in the Control Center."),
             Self::FileSearch => Some("On the desktop, in Downloads and in Documents."),
             Self::Clipboard => Some(
                 "Pinned texts, notes and pictures stay after restart (encrypted for your \
@@ -259,6 +269,7 @@ impl Switch {
 pub enum Slider {
     Scale,
     BottomMargin,
+    Clearance,
     /// The size of the icon under the pointer.
     Peak,
     Transparency,
@@ -266,9 +277,10 @@ pub enum Slider {
 }
 
 impl Slider {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Scale,
         Self::BottomMargin,
+        Self::Clearance,
         Self::Peak,
         Self::Transparency,
         Self::Blur,
@@ -277,6 +289,7 @@ impl Slider {
     pub fn title(self) -> &'static str {
         match self {
             Self::Scale => "Size",
+            Self::Clearance => "Top screen clearance",
             Self::BottomMargin => "Bottom margin",
             Self::Peak => "Largest size",
             Self::Transparency => "Transparency",
@@ -288,6 +301,7 @@ impl Slider {
     pub fn range(self) -> (f32, f32) {
         match self {
             Self::Scale => (70.0, 140.0),
+            Self::Clearance => (0., 300.),
             Self::BottomMargin => (0.0, 24.0),
             Self::Peak => (1.0, 1.6),
             Self::Transparency => (0.0, 100.0),
@@ -298,7 +312,7 @@ impl Slider {
     /// How many steps make one unit.
     fn steps_per_unit(self) -> f32 {
         match self {
-            Self::Scale | Self::BottomMargin | Self::Transparency => 1.0,
+            Self::Clearance | Self::Scale | Self::BottomMargin | Self::Transparency => 1.0,
             Self::Peak => 100.0,
             Self::Blur => 10.0,
         }
@@ -308,6 +322,7 @@ impl Slider {
     pub fn get(self, config: &Config) -> f32 {
         match self {
             Self::Scale => config.scale * 100.0,
+            Self::Clearance => config.top_clearance_dip,
             Self::BottomMargin => config.bottom_margin_dip,
             Self::Peak => config.magnification_scale,
             Self::Transparency => (1.0 - config.glass_opacity / MAX_OPACITY) * 100.0,
@@ -325,6 +340,7 @@ impl Slider {
         let value = (value.clamp(min, max) * steps).round() / steps;
         match self {
             Self::Scale => config.scale = value / 100.0,
+            Self::Clearance => config.top_clearance_dip = value,
             Self::BottomMargin => config.bottom_margin_dip = value,
             Self::Peak => config.magnification_scale = value,
             Self::Transparency => {
@@ -359,7 +375,7 @@ impl Slider {
         let value = self.get(config);
         match self {
             Self::Scale | Self::Transparency => format!("{value:.0}%"),
-            Self::BottomMargin => format!("{value:.0}"),
+            Self::Clearance | Self::BottomMargin => format!("{value:.0}"),
             Self::Peak => format!("{value:.2}×"),
             Self::Blur => format!("{value:.1}"),
         }
@@ -374,6 +390,8 @@ pub enum Pick {
     Ink,
     WebSearch,
     ClockStyle,
+    NetStyle,
+    NetUnit,
 }
 
 /// The index of a value among all values that its setting can have.
@@ -389,11 +407,13 @@ fn choose<T: Choice>(setting: &mut T, index: usize) {
 }
 
 impl Pick {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Visibility,
         Self::Island,
         Self::Ink,
         Self::WebSearch,
+        Self::NetStyle,
+        Self::NetUnit,
         Self::ClockStyle,
     ];
 
@@ -403,6 +423,8 @@ impl Pick {
             Self::Island => "Control island",
             Self::Ink => "Text and icons",
             Self::WebSearch => "Search the web with",
+            Self::NetStyle => "Display style",
+            Self::NetUnit => "Speed unit",
             Self::ClockStyle => "Clock style",
         }
     }
@@ -414,6 +436,8 @@ impl Pick {
             Self::Island => &["Attached", "Detached"],
             Self::Ink => &["Auto", "Dark", "Light"],
             Self::WebSearch => &["Google", "Bing", "DuckDuckGo", "Off"],
+            Self::NetStyle => &["Stacked", "Compact", "Popover only"],
+            Self::NetUnit => &["KB/s · MB/s", "Mbps"],
             Self::ClockStyle => &["Clean", "Pixel Matrix", "Flip Glass"],
         }
     }
@@ -424,6 +448,8 @@ impl Pick {
             Self::Island => index_of::<ControlPillStyle>(config.control_pill_style),
             Self::Ink => index_of::<TextColorMode>(config.text_color_mode),
             Self::WebSearch => index_of::<WebSearch>(config.launcher_web_search),
+            Self::NetStyle => index_of(config.net_speed_style),
+            Self::NetUnit => index_of(config.net_speed_unit),
             Self::ClockStyle => index_of::<ClockStyle>(config.calendar_clock_style),
         }
     }
@@ -435,6 +461,8 @@ impl Pick {
             Self::Island => choose(&mut config.control_pill_style, index),
             Self::Ink => choose(&mut config.text_color_mode, index),
             Self::WebSearch => choose(&mut config.launcher_web_search, index),
+            Self::NetStyle => choose(&mut config.net_speed_style, index),
+            Self::NetUnit => choose(&mut config.net_speed_unit, index),
             Self::ClockStyle => choose(&mut config.calendar_clock_style, index),
         }
     }
@@ -447,6 +475,12 @@ impl Pick {
                 VisibilityMode::AutoHide => "Hides until the pointer touches the edge.",
                 VisibilityMode::AlwaysVisible => "Hides only in full screen.",
             },
+            Self::NetStyle => match config.net_speed_style {
+                crate::config::NetStyle::Stacked => "Download above upload.",
+                crate::config::NetStyle::Compact => "Shows the busier direction.",
+                crate::config::NetStyle::PopoverOnly => "Only in Control Center.",
+            },
+            Self::NetUnit => return None,
             Self::ClockStyle => "Shown on the dock and in the calendar.",
             Self::Island | Self::Ink | Self::WebSearch => return None,
         })
@@ -605,6 +639,7 @@ impl Row {
         match self {
             Self::Slider(Slider::Peak) => config.magnification_enabled,
             Self::Switch(Switch::AdaptiveContrast) => config.text_color_mode == TextColorMode::Auto,
+            Self::Switch(Switch::NetDim) => crate::core::net_state::width(config).is_some(),
             Self::Switch(Switch::BatteryPercent) => config.show_dock_battery,
             Self::Switch(Switch::Clock24h | Switch::DockDate) | Self::Pick(Pick::ClockStyle) => {
                 config.show_clock
@@ -626,15 +661,17 @@ pub enum Tab {
     Dock,
     Appearance,
     ControlCenter,
+    Network,
     Launcher,
 }
 
 impl Tab {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::General,
         Self::Dock,
         Self::Appearance,
         Self::ControlCenter,
+        Self::Network,
         Self::Launcher,
     ];
 
@@ -643,6 +680,7 @@ impl Tab {
             Self::General => "General",
             Self::Dock => "Dock",
             Self::Appearance => "Appearance",
+            Self::Network => "Network",
             Self::ControlCenter => "Control Center & Clock",
             Self::Launcher => "Launcher & Hotkeys",
         }
@@ -654,6 +692,7 @@ impl Tab {
             Self::General => "Manage startup, the Windows taskbar, and the settings file.",
             Self::Dock => "Set visibility, size, position, and motion.",
             Self::Appearance => "Tune glass clarity, blur, tint, and contrast live.",
+            Self::Network => "Choose how to show download and upload speeds.",
             Self::ControlCenter => "Choose what the island beside the dock shows.",
             Self::Launcher => "Choose what the launcher finds, and set the global hotkeys.",
         }
@@ -674,6 +713,7 @@ impl Tab {
                 &[
                     Row::Slider(Slider::Scale),
                     Row::Slider(Slider::BottomMargin),
+                    Row::Slider(Slider::Clearance),
                 ],
                 &[
                     Row::Switch(Switch::Magnification),
@@ -692,6 +732,10 @@ impl Tab {
                     Row::Pick(Pick::Ink),
                     Row::Switch(Switch::AdaptiveContrast),
                 ],
+            ],
+            Self::Network => &[
+                &[Row::Switch(Switch::NetSpeed), Row::Pick(Pick::NetStyle)],
+                &[Row::Pick(Pick::NetUnit), Row::Switch(Switch::NetDim)],
             ],
             Self::ControlCenter => &[
                 &[
@@ -754,13 +798,7 @@ mod tests {
     fn the_presets_are_the_documented_ones() {
         let expected = [
             ("Pure Clear", 0x121218, 0.06, 3.5, TextColorMode::Auto),
-            (
-                "Simple Island Frost",
-                0xFFFFFF,
-                0.18,
-                4.5,
-                TextColorMode::Dark,
-            ),
+            ("Frosted Glass", 0xFFFFFF, 0.18, 4.5, TextColorMode::Dark),
             ("Obsidian Glass", 0x101016, 0.28, 4.0, TextColorMode::Light),
             ("Midnight Glass", 0x1A2A4A, 0.22, 4.0, TextColorMode::Light),
         ];
@@ -864,7 +902,7 @@ mod tests {
     fn sliders_show_the_value_that_people_expect() {
         let config = Config::default();
         let texts = Slider::ALL.map(|slider| slider.text(&config));
-        assert_eq!(texts, ["88%", "6", "1.32×", "93%", "3.5"]);
+        assert_eq!(texts, ["88%", "6", "24", "1.32×", "93%", "3.5"]);
         // They stop at whole steps.
         let mut config = config;
         Slider::Scale.set_share(&mut config, 0.4242);
@@ -942,6 +980,8 @@ mod tests {
                 Row::Presets | Row::Folder | Row::Reset => {}
             }
         }
+        // Executable exclusions are the one file-only setting.
+        config.excluded_apps.push("example-overlay.exe".into());
         let missing: Vec<_> = Config::default().changes_since(&config);
         assert_eq!(
             missing.len(),

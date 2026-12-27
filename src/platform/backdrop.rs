@@ -31,8 +31,7 @@ pub struct Look {
     pub parts: Vec<RectPx>,
     /// The tint, which does not cover these parts.
     pub film: Film,
-    /// Whether the glass is so wide that each place on it matters. Then there is only one
-    /// part, and it is where the glass will be.
+    /// A wide pane, or the unobscured horizontal strips above the dock.
     pub wants_map: bool,
 }
 
@@ -96,7 +95,13 @@ fn measure(look: &Look) -> Option<Seen> {
     Some(Seen {
         window: look.window,
         luminance: meter.average(seen.flatten().map(rgb))?,
-        map: look.wants_map.then(|| map(&area, &all, columns, &meter)),
+        map: look.wants_map.then(|| {
+            let mut light = map(&area, &all, columns, &meter);
+            if look.parts.len() > 1 {
+                light.mask_gaps(&look.parts);
+            }
+            light
+        }),
     })
 }
 

@@ -12,6 +12,71 @@ use super::Control;
 
 const ROW: f32 = 44.0;
 
+pub(super) struct Throughput(pub crate::core::net_state::Live, pub crate::config::NetUnit);
+impl Row<Control> for Throughput {
+    fn height(&self, _: f32) -> f32 {
+        82.
+    }
+    fn parts(&self, _: &RectF, _: f32) -> Vec<(Control, RectF)> {
+        vec![]
+    }
+    fn draw(&self, p: &mut Painter, row: &RectF, _: &Pointer) {
+        use crate::{config::NetUnit, core::net_state::rate, ui::compositor::TextAlign};
+        let s = p.s;
+        let live = self.0;
+        let link = if live.link == 0 {
+            "—".into()
+        } else {
+            rate(live.link, NetUnit::Bits, false)
+        };
+        let columns = [
+            (
+                "Download",
+                Some(Symbol::Download),
+                rate(live.down, self.1, false),
+            ),
+            ("Upload", Some(Symbol::Upload), rate(live.up, self.1, false)),
+            ("Link speed", None, link),
+        ];
+        let inner = row.inset(10. * s, 0.);
+        let w = inner.w / 3.;
+        for (i, (title, arrow, value)) in columns.into_iter().enumerate() {
+            let x = inner.x + w * i as f32;
+            let y = row.y + 14. * s;
+            let offset = if let Some(symbol) = arrow {
+                p.canvas
+                    .symbol(symbol, &p.square(x + 6. * s, y, 12.), p.ink.primary);
+                15. * s
+            } else {
+                0.
+            };
+            p.caption(
+                title,
+                &RectF::new(x + offset, y - 8. * s, w - offset, 16. * s),
+                TextAlign::Leading,
+            );
+            p.label(
+                &value,
+                &RectF::new(x, y + 9. * s, w, 18. * s),
+                TextAlign::Leading,
+                p.ink.primary,
+            );
+        }
+        let peak = live.history().max().unwrap_or(0).max(8000) as f32;
+        let mut previous = None;
+        for (i, value) in live.history().enumerate() {
+            let point = (
+                inner.x + i as f32 * inner.w / 29.,
+                row.bottom() - (11. + 20. * value as f32 / peak) * s,
+            );
+            if let Some(start) = previous {
+                p.canvas.hairline(start, point, 1.25 * s, p.ink.quiet);
+            }
+            previous = Some(point);
+        }
+    }
+}
+
 /// How it is with a network.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {

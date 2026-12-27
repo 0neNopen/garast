@@ -204,6 +204,7 @@ pub(super) mod tests {
                 key: format!("app{id}"),
                 path: String::new(),
                 aumid: None,
+                icon: None,
             }),
             level: 0.5,
             is_muted: false,

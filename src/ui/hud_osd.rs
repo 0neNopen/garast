@@ -19,7 +19,7 @@ use crate::ui::compositor::{Glass, Renderer, Rim, TextAlign, TextStyle};
 use crate::ui::control_center::loudness;
 use crate::ui::icons_vec::Symbol;
 use crate::ui::painter::{faded, Painter};
-use crate::ui::popover::{Placement, PopoverWindow, NUSA_ZONE_HEIGHT};
+use crate::ui::popover::{Placement, PopoverWindow};
 use crate::ui::theme::{self, ColorRgba};
 
 /// With a level, or with a name and a value.
@@ -90,7 +90,7 @@ fn place_above(dock: &Placement, popover: Option<RectF>) -> Placement {
     };
     let above = popover.filter(is_in_the_way);
     let above = above.map(|popover| popover.y - theme::POPOVER_GAP);
-    let has_room = |bottom: &f32| bottom - height >= NUSA_ZONE_HEIGHT;
+    let has_room = |bottom: &f32| bottom - height >= dock.top_clearance_dip;
     Placement {
         bottom: above.filter(has_room).unwrap_or(dock.bottom),
         ..*dock
@@ -446,7 +446,7 @@ mod tests {
             let rect = above.rect(layout.pane.w, layout.pane.h);
             assert!((rect.center_x() - dock.anchor_x).abs() < 0.01);
             assert!((rect.bottom() - dock.bottom).abs() < 0.01);
-            assert!(rect.y >= NUSA_ZONE_HEIGHT);
+            assert!(rect.y >= dock.top_clearance_dip);
         }
     }
 
@@ -457,10 +457,10 @@ mod tests {
         let popover = |w: f32, h: f32| dock.rect(w, h);
         let above = place_above(&dock, Some(popover(348.0, 308.0)));
         assert_eq!(above.bottom, dock.bottom - 308.0 - gap);
-        // The launcher may reach up to Nusa's zone. The pill has to be somewhere.
-        let tallest = popover(560.0, dock.bottom - NUSA_ZONE_HEIGHT);
+        // The launcher may reach up to the top clearance. The pill has to be somewhere.
+        let tallest = popover(560.0, dock.bottom - dock.top_clearance_dip);
         assert_eq!(place_above(&dock, Some(tallest)).bottom, dock.bottom);
-        let last = popover(560.0, dock.bottom - NUSA_ZONE_HEIGHT - HEIGHT - gap);
+        let last = popover(560.0, dock.bottom - dock.top_clearance_dip - HEIGHT - gap);
         assert_eq!(place_above(&dock, Some(last)).bottom, last.y - gap);
         // A menu at the end of the dock is not in the way.
         let menu = RectF::new(1300.0, dock.bottom - 200.0, 220.0, 200.0);
@@ -496,7 +496,7 @@ mod tests {
         }
         // Only the pill gets smaller on a monitor that is too low for it.
         let mut low = place(96, 1200, 1.0);
-        low.bottom = NUSA_ZONE_HEIGHT + 30.0;
+        low.bottom = low.top_clearance_dip + 30.0;
         assert!(Layout::new(&low, None).pane.h <= 30.0);
     }
 

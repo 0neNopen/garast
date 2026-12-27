@@ -1,4 +1,4 @@
-//! `rust-dock`: a native Windows 11 glass dock that coexists with `nusa.exe`.
+//! `rust-dock`: a standalone native Windows 11 Clear Liquid Glass dock.
 //!
 //! The library exposes every module so that pure logic can be unit-tested
 //! without starting the GUI. See `ARCHITECTURE.md` for the invariants.

@@ -33,21 +33,51 @@ use super::end_task::processes;
 use super::wide;
 use super::win_tracker::{app_of_process, lookup_app_name, take_shell_string};
 use super::worker::{Board, Outbox, Requests, Worker};
+use crate::core::audio_identity::{self, host_of, Window};
+use crate::core::dock_state::DockItem;
 use crate::core::events::WindowId;
 use crate::core::mixer_state::{
     AppVolume, IconSource, MixerChange, Output, OutputKind, Report, Roster,
 };
 use crate::dock_store::app_key;
+use windows::Foundation::TypedEventHandler;
+use windows::Media::Control::{
+    GlobalSystemMediaTransportControlsSession as Player,
+    GlobalSystemMediaTransportControlsSessionManager as Manager,
+    GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
+};
 
 /// An app that starts to play causes several events.
 const SETTLE: Duration = Duration::from_millis(10);
 /// How long the dock waits for the thread.
 const PATIENCE: Duration = Duration::from_millis(50);
-/// The browser inside of other apps. They play their sound through it.
-const WEB_VIEW: &str = "msedgewebview2.exe";
+type Snapshot = Arc<[Window]>;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+fn snapshot(items: &[DockItem]) -> Snapshot {
+    items
+        .iter()
+        .flat_map(|item| {
+            item.windows.iter().map(move |w| Window {
+                pid: super::window_process_id(super::hwnd(w.id)),
+                app_pid: w.process.id,
+                exe: w.process.exe_path.clone(),
+                guest: w.process.is_host,
+                title: w.title.clone(),
+                name: item.app.display_name.clone(),
+                icon: IconSource {
+                    key: item.app.id.clone(),
+                    path: item.app.launch_target().into(),
+                    aumid: item.app.aumid.clone(),
+                    icon: item.app.icon.clone(),
+                },
+            })
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq)]
 enum Request {
+    Windows(Snapshot),
     /// Carry out a change with this number.
     Change(u64, MixerChange),
     /// Look at what may have changed.
@@ -217,18 +247,66 @@ impl Drop for Endpoint {
     }
 }
 
-/// The process that a sound belongs to: the app around a browser that plays for it.
-fn host_of(pid: u32, processes: &HashMap<u32, (u32, String)>) -> u32 {
-    const DEEP: usize = 8;
-    let mut host = pid;
-    for _ in 0..DEEP {
-        match processes.get(&host) {
-            Some((parent, name)) if name == WEB_VIEW => host = *parent,
-            Some(_) => return host,
-            None => break,
+/// Only the Sound worker listens here. No transport commands or artwork.
+struct Playback {
+    manager: Manager,
+    watch: Option<i64>,
+    players: Vec<(Player, i64)>,
+}
+
+impl Playback {
+    fn start(requests: &Requests<Request>) -> Result<Self> {
+        let manager = requests
+            .signal
+            .wait(&Manager::RequestAsync()?, Duration::from_millis(500))?;
+        let out = requests.outbox();
+        let watch = manager
+            .SessionsChanged(&TypedEventHandler::new(move |_, _| {
+                out.send(Request::Heard(AudioEvent::Apps));
+                Ok(())
+            }))
+            .ok();
+        Ok(Self {
+            manager,
+            watch,
+            players: vec![],
+        })
+    }
+
+    fn clear(&mut self) {
+        for (player, token) in self.players.drain(..) {
+            let _ = player.RemovePlaybackInfoChanged(token);
         }
     }
-    pid
+
+    fn playing(&mut self, out: &Outbox<Request>) -> Result<Vec<String>> {
+        self.clear();
+        let mut ids = vec![];
+        for player in self.manager.GetSessions()? {
+            let notify = out.clone();
+            if let Ok(token) = player.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
+                notify.send(Request::Heard(AudioEvent::Apps));
+                Ok(())
+            })) {
+                self.players.push((player.clone(), token));
+            }
+            if player.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()) == Ok(Status::Playing) {
+                if let Ok(id) = player.SourceAppUserModelId() {
+                    ids.push(id.to_string());
+                }
+            }
+        }
+        Ok(ids)
+    }
+}
+
+impl Drop for Playback {
+    fn drop(&mut self) {
+        self.clear();
+        if let Some(token) = self.watch {
+            let _ = self.manager.RemoveSessionsChanged(token);
+        }
+    }
 }
 
 /// Drivers and services of Windows open an output and may never play on it. Whoever
@@ -262,6 +340,7 @@ fn sort_new(apps: &mut [(String, String, bool)]) {
 }
 
 struct Mixer {
+    windows: Snapshot,
     endpoint: Option<Endpoint>,
     devices: IMMDeviceEnumerator,
     outbox: Outbox<Request>,
@@ -308,7 +387,12 @@ impl Mixer {
     }
 
     /// The key of the app that a session belongs to.
-    fn app_of(&mut self, control: &IAudioSessionControl2) -> Option<String> {
+    fn app_of(
+        &mut self,
+        control: &IAudioSessionControl2,
+        tree: &HashMap<u32, (u32, String)>,
+        playing: &[String],
+    ) -> Option<String> {
         // SAFETY: COM calls, and one without preconditions.
         let (is_system, pid, own) = unsafe {
             (
@@ -329,26 +413,46 @@ impl Mixer {
         }
         // The dock itself listens to the output for its wave.
         let pid = pid.ok().filter(|pid| *pid != 0 && *pid != own)?;
-        let (mut path, mut aumid) = app_of_process(pid)?;
-        if super::file_name_lower(&path) == WEB_VIEW {
-            if let Some(host) = app_of_process(host_of(pid, &processes())) {
-                (path, aumid) = host;
-            }
+        let host = host_of(pid, tree, &self.windows);
+        // SAFETY: WASAPI returns a caller-owned task-allocator string.
+        let raw =
+            unsafe { control.GetDisplayName().map(|s| take_shell_string(s)) }.unwrap_or_default();
+        let session = audio_identity::session_name(&raw, super::win_tracker::resolved);
+        if let Some(app) = audio_identity::resolve(host, &self.windows, playing, &session) {
+            let key = app.key;
+            self.apps.insert(
+                key.clone(),
+                App {
+                    name: app.name,
+                    icon: Some(app.icon),
+                },
+            );
+            return Some(key);
         }
+        let (path, aumid) = app_of_process(host).or_else(|| app_of_process(pid))?;
         let key = app_key(&path, aumid.as_deref());
-        self.apps.entry(key.clone()).or_insert_with(|| App {
-            name: lookup_app_name(&path, aumid.as_deref()),
-            icon: Some(IconSource {
-                key: key.clone(),
-                path,
-                aumid,
-            }),
-        });
+        let name = if session.is_empty() {
+            lookup_app_name(&path, aumid.as_deref())
+        } else {
+            session
+        };
+        self.apps.insert(
+            key.clone(),
+            App {
+                name,
+                icon: Some(IconSource {
+                    key: key.clone(),
+                    path,
+                    aumid,
+                    icon: None,
+                }),
+            },
+        );
         Some(key)
     }
 
     /// Finds everything that plays, or that could go on.
-    fn look_at_apps(&mut self) {
+    fn look_at_apps(&mut self, playing: &[String]) {
         let Some(mut endpoint) = self.endpoint.take() else {
             return;
         };
@@ -363,6 +467,7 @@ impl Mixer {
             })
         };
         let windows = std::env::var("WINDIR").unwrap_or_default();
+        let tree = processes();
         let mut found = Vec::new();
         for control in controls.unwrap_or_default().into_iter().flatten() {
             // SAFETY: a COM call.
@@ -371,7 +476,7 @@ impl Mixer {
                 continue;
             }
             let is_playing = state == AudioSessionStateActive;
-            let Some(key) = self.app_of(&control) else {
+            let Some(key) = self.app_of(&control, &tree, playing) else {
                 continue;
             };
             let icon = self.apps[&key].icon.as_ref();
@@ -464,6 +569,7 @@ fn latest(batch: Vec<Request>) -> Vec<Request> {
     for request in batch {
         latest.retain(|old| match (old, &request) {
             (Request::Change(_, old), Request::Change(_, new)) => !old.is_replaced_by(new),
+            (Request::Windows(_), Request::Windows(_)) => false,
             (old, new) => old != new,
         });
         latest.push(request);
@@ -471,7 +577,7 @@ fn latest(batch: Vec<Request>) -> Vec<Request> {
     latest
 }
 
-fn serve(requests: &Requests<Request>, board: &Board<Report>) {
+fn serve(requests: &Requests<Request>, board: &Board<Report>, windows: Snapshot) {
     // SAFETY: COM is initialized on this thread.
     let devices = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) };
     let devices: IMMDeviceEnumerator = match devices {
@@ -485,7 +591,9 @@ fn serve(requests: &Requests<Request>, board: &Board<Report>) {
     let watch: IMMNotificationClient = AudioWatch::new(requests.outbox(), Request::Heard).into();
     // SAFETY: as above. The watch is unregistered below.
     let watching = unsafe { devices.RegisterEndpointNotificationCallback(&watch) };
+    let mut playback = None;
     let mut mixer = Mixer {
+        windows,
         endpoint: None,
         devices,
         outbox: requests.outbox(),
@@ -521,8 +629,32 @@ fn serve(requests: &Requests<Request>, board: &Board<Report>) {
             mixer.open_endpoint();
             report.sounds.outputs = Some(mixer.outputs().unwrap_or_default());
         }
-        if has_new_outputs || has_heard(AudioEvent::Apps) {
-            mixer.look_at_apps();
+        let changed = batch_now.iter().find_map(|request| match request {
+            Request::Windows(snapshot) => Some(snapshot.clone()),
+            _ => None,
+        });
+        if has_new_outputs || has_heard(AudioEvent::Apps) || changed.is_some() {
+            if let Some(snapshot) = changed {
+                mixer.windows = snapshot;
+            }
+            let shared = mixer.windows.iter().any(|a| {
+                a.guest
+                    && mixer
+                        .windows
+                        .iter()
+                        .any(|b| a.app_pid == b.app_pid && a.icon.key != b.icon.key)
+            });
+            if shared && playback.is_none() {
+                playback = Playback::start(requests).ok();
+            }
+            if !shared {
+                playback = None;
+            }
+            let playing = playback
+                .as_mut()
+                .and_then(|p| p.playing(&mixer.outbox).ok())
+                .unwrap_or_default();
+            mixer.look_at_apps(&playing);
         }
         report.sounds.apps = mixer.volumes();
         board.write(|shown| shown.clone_from(&report));
@@ -542,19 +674,31 @@ fn serve(requests: &Requests<Request>, board: &Board<Report>) {
 
 /// Follows the outputs and the apps, and changes them, for as long as this value exists.
 pub struct AudioMixer {
+    windows: Snapshot,
     worker: Worker<Request>,
     board: Arc<Board<Report>>,
 }
 
 impl AudioMixer {
     /// The window is told about every new report with `WM_SYSTEM_CHANGED`.
-    pub fn start(window: Option<WindowId>) -> Self {
+    pub fn start(window: Option<WindowId>, items: &[DockItem]) -> Self {
+        let windows = snapshot(items);
+        let initial = windows.clone();
         let board = Arc::new(Board::new(Report::default(), window));
         let shared = board.clone();
-        let worker = Worker::start("mixer", move |requests| serve(&requests, &shared));
+        let worker = Worker::start("mixer", move |requests| serve(&requests, &shared, initial));
         Self {
+            windows,
             worker: worker.with_patience(PATIENCE),
             board,
+        }
+    }
+
+    pub fn update(&mut self, items: &[DockItem]) {
+        let next = snapshot(items);
+        if next != self.windows {
+            self.windows = next.clone();
+            self.worker.send(Request::Windows(next));
         }
     }
 
@@ -621,42 +765,21 @@ mod tests {
     }
 
     #[test]
-    fn a_page_in_a_window_belongs_to_the_app_around_it() {
-        let process = |parent: u32, name: &str| (parent, name.to_owned());
-        let processes = HashMap::from([
-            (10, process(4, "chat.exe")),
-            (11, process(10, WEB_VIEW)),
-            (12, process(11, WEB_VIEW)),
-            (20, process(99, WEB_VIEW)),
-            (30, process(4, "player.exe")),
-            // Windows uses numbers again, so this may happen.
-            (40, process(41, WEB_VIEW)),
-            (41, process(40, WEB_VIEW)),
-        ]);
-        assert_eq!(host_of(12, &processes), 10);
-        assert_eq!(host_of(11, &processes), 10);
-        assert_eq!(host_of(30, &processes), 30);
-        assert_eq!(host_of(20, &processes), 20, "its app has ended");
-        assert_eq!(host_of(40, &processes), 40, "a circle ends as well");
-        assert_eq!(host_of(77, &processes), 77);
-    }
-
-    #[test]
     fn a_drag_leaves_only_its_last_value() {
         let level = |number, app, level| Request::Change(number, MixerChange::Level(app, level));
         let apps = Request::Heard(AudioEvent::Apps);
         let batch = vec![
             level(1, 0, 0.1),
-            apps,
+            apps.clone(),
             level(2, 1, 0.5),
             level(3, 0, 0.2),
-            apps,
+            apps.clone(),
             level(4, 0, 0.3),
             Request::Change(5, MixerChange::Muted(0, true)),
         ];
         let expected = [
             level(2, 1, 0.5),
-            apps,
+            apps.clone(),
             level(4, 0, 0.3),
             Request::Change(5, MixerChange::Muted(0, true)),
         ];
@@ -677,7 +800,7 @@ mod tests {
     fn the_worker_answers_and_ends_promptly() {
         let _live = live_test_lock();
         let start = Instant::now();
-        let mixer = AudioMixer::start(None);
+        let mixer = AudioMixer::start(None, &[]);
         let sounds = loop {
             let sounds = mixer.read().sounds;
             if sounds.outputs.is_some() {

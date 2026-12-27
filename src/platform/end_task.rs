@@ -93,10 +93,10 @@ pub fn may_end(id: u32) -> bool {
 
 /// Ends one process, and waits until it is gone. While it is open, its ID cannot go to
 /// another process, so what it is can be checked once more.
-fn end_process(id: u32, targets: &[Target], dock: u32) -> Result<()> {
+fn end_process(id: u32, targets: &[Target], dock: u32, excluded: &[String]) -> Result<()> {
     let rights = PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
     let process = open(id, rights)?;
-    if !describe(id, 0, &process).is_some_and(|found| is_wanted(targets, &found, dock)) {
+    if !describe(id, 0, &process).is_some_and(|found| is_wanted(targets, &found, dock, excluded)) {
         return Ok(());
     }
     // SAFETY: the handle has the rights for both calls.
@@ -109,16 +109,16 @@ fn end_process(id: u32, targets: &[Target], dock: u32) -> Result<()> {
     Ok(())
 }
 
-fn end_processes(targets: &[Target]) {
+fn end_processes(targets: &[Target], excluded: &[String]) {
     // SAFETY: no preconditions.
     let dock = unsafe { GetCurrentProcessId() };
     for _ in 0..ROUNDS {
-        let found = victims(targets, &candidates(targets), dock);
+        let found = victims(targets, &candidates(targets), dock, excluded);
         if found.is_empty() {
             return;
         }
         for id in found {
-            if let Err(error) = end_process(id, targets, dock) {
+            if let Err(error) = end_process(id, targets, dock, excluded) {
                 // Gone by itself, because it was a part of the one before, or protected.
                 tracing::debug!(%error, "a process was not ended");
             }
@@ -127,10 +127,10 @@ fn end_processes(targets: &[Target]) {
 }
 
 /// Ends an app. Returns at once.
-pub fn end(plan: Plan) {
+pub fn end(plan: Plan, excluded: Vec<String>) {
     plan.windows.iter().for_each(|window| close_window(*window));
     if !plan.targets.is_empty() {
-        std::thread::spawn(move || end_processes(&plan.targets));
+        std::thread::spawn(move || end_processes(&plan.targets, &excluded));
     }
 }
 
@@ -174,11 +174,11 @@ mod tests {
         let key = app_key(&here.join(name).to_string_lossy(), None);
         assert!(own.iter().chain(&others).all(|child| may_end(child.id())));
 
-        end_processes(&[Target::Program(key)]);
+        end_processes(&[Target::Program(key)], &[]);
         assert!(own.iter_mut().all(|child| !is_running(child)));
         assert!(others.iter_mut().all(is_running), "nobody asked for these");
 
-        end_processes(&[Target::Process(others[0].id())]);
+        end_processes(&[Target::Process(others[0].id())], &[]);
         assert!(!is_running(&mut others[0]) && is_running(&mut others[1]));
         others[1].kill().unwrap();
         others.iter_mut().chain(&mut own).for_each(|child| {
@@ -199,13 +199,13 @@ mod tests {
             None,
         );
         let targets = [Target::Program(key), Target::Process(double.id())];
-        end_processes(&targets);
-        end_process(double.id(), &targets, 0).unwrap();
+        end_processes(&targets, &[]);
+        end_process(double.id(), &targets, 0, &[]).unwrap();
         assert!(is_running(&mut double));
         double.kill().unwrap();
         double.wait().unwrap();
         // Neither does this process end itself.
-        end_processes(&[Target::Process(std::process::id())]);
+        end_processes(&[Target::Process(std::process::id())], &[]);
     }
 
     #[test]

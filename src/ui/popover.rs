@@ -18,13 +18,12 @@ use crate::ui::theme;
 use crate::ui::tones::Tones;
 
 const SCREEN_MARGIN: f32 = 8.0;
-/// The top of the monitor belongs to Nusa and its file shelf.
-pub const NUSA_ZONE_HEIGHT: f32 = 240.0;
 const REVEAL_OMEGA: f32 = 28.0;
 
 /// Where a popover goes, in monitor DIPs.
 #[derive(Debug, Clone, Copy)]
 pub struct Placement {
+    pub top_clearance_dip: f32,
     pub monitor: MonitorInfo,
     pub anchor_x: f32,
     /// The popover's bottom edge, measured from the top of the monitor.
@@ -39,10 +38,10 @@ impl Placement {
         self.monitor.bounds.width() as f32 / self.monitor.dpi_scale()
     }
 
-    /// The largest size that stays on the monitor and out of Nusa's zone.
+    /// The largest size that stays on the monitor and out of the top clearance.
     pub fn max_size(&self) -> (f32, f32) {
         let width = self.viewport_w() - 2.0 * SCREEN_MARGIN;
-        (width, self.bottom - NUSA_ZONE_HEIGHT)
+        (width, self.bottom - self.top_clearance_dip)
     }
 
     /// The scale for content of this size: the wanted one, or less where the monitor
@@ -62,15 +61,20 @@ impl Placement {
         let x = (self.anchor_x - width / 2.0)
             .min(rightmost)
             .max(SCREEN_MARGIN);
-        RectF::new(x, self.bottom - height, width, height)
+        RectF::new(
+            x,
+            (self.bottom - height).max(self.top_clearance_dip),
+            width,
+            height,
+        )
     }
 
-    /// The same in the middle of the monitor, or below that as far as Nusa's zone needs it.
+    /// The same in the middle of the monitor, or below that as far as the top clearance needs it.
     pub fn in_the_middle(&self, width: f32, height: f32) -> RectF {
         let screen = self.monitor.bounds.height() as f32 / self.monitor.dpi_scale();
         let y = ((screen - height) / 2.0)
             .min(self.bottom - height)
-            .max(NUSA_ZONE_HEIGHT);
+            .max(self.top_clearance_dip);
         let x = (self.viewport_w() - width) / 2.0;
         RectF::new(x.max(SCREEN_MARGIN), y, width, height)
     }
@@ -81,14 +85,14 @@ impl Placement {
         let rightmost = self.viewport_w() - SCREEN_MARGIN - width;
         let lowest = self.bottom - height;
         let left = if x > rightmost { x - width } else { x };
-        let above = Some(y - height).filter(|top| *top >= NUSA_ZONE_HEIGHT);
+        let above = Some(y - height).filter(|top| *top >= self.top_clearance_dip);
         let top = match above {
             Some(above) if y > lowest => above,
             _ => y,
         };
         RectF::new(
             left.min(rightmost).max(SCREEN_MARGIN),
-            top.min(lowest).max(NUSA_ZONE_HEIGHT),
+            top.min(lowest).max(self.top_clearance_dip),
             width,
             height,
         )
@@ -428,7 +432,7 @@ impl PopoverWindow {
         let dpi_scale = place.monitor.dpi_scale();
         let screen = place.monitor.bounds;
         // Whole pixels, so that the glass fills the window exactly. Rounded down
-        // the screen, out of Nusa's zone.
+        // the screen, out of the top clearance.
         let left = screen.left + (rect.x * dpi_scale).round() as i32;
         let top = screen.top + (rect.y * dpi_scale - 0.01).ceil() as i32;
         self.frame = RectPx::new(
@@ -590,11 +594,27 @@ pub(crate) mod tests {
             dpi,
         };
         Placement {
+            top_clearance_dip: 240.,
             monitor,
             anchor_x: 960.0 / monitor.dpi_scale(),
             bottom: height_px as f32 / monitor.dpi_scale() - 48.0 - 90.0 * scale,
             scale,
             dock: HWND::default(),
+        }
+    }
+
+    #[test]
+    fn clearance_is_per_placement_in_monitor_dips() {
+        for clearance in [0., 24., 157.5, 300.] {
+            let p = Placement {
+                top_clearance_dip: clearance,
+                ..place(144, 1200, 1.)
+            };
+            let height = p.max_size().1;
+            assert_eq!(height, p.bottom - clearance);
+            assert!(p.rect(120., height).y >= clearance);
+            assert!(p.in_the_middle(120., height).y >= clearance);
+            assert!(p.rect_beside((10., 0.), 120., height).y >= clearance);
         }
     }
 
@@ -624,7 +644,7 @@ pub(crate) mod tests {
             for x in [0.0, 100.0, monitor - 1.0] {
                 for y in [0.0, 200.0, 250.0, 700.0, 5000.0] {
                     let rect = place.rect_beside((x, y), w, h);
-                    assert!(rect.y >= NUSA_ZONE_HEIGHT && rect.bottom() <= place.bottom);
+                    assert!(rect.y >= place.top_clearance_dip && rect.bottom() <= place.bottom);
                     assert!(rect.x >= SCREEN_MARGIN && rect.right() <= monitor);
                 }
             }
@@ -720,7 +740,7 @@ pub(crate) mod tests {
         assert!(!popover.has_gpu_resources());
         for dpi in [96, 120, 144] {
             let place = place(dpi, 1200, 1.0);
-            // As high as Nusa allows.
+            // As high as the clearance allows.
             let rect = place.rect(200.0, place.max_size().1);
             popover.open(&renderer, &place, &rect).unwrap();
             assert!(popover.has_gpu_resources());

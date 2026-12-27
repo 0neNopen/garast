@@ -501,15 +501,15 @@ pub(super) mod tests {
 
     #[test]
     fn squirrel_shortcuts_group_with_the_versioned_program() {
-        let update = "C:\\Local\\Discord\\Update.exe";
+        let update = "C:\\Local\\Chat\\Update.exe";
         for arguments in [
-            "--processStart Discord.exe",
-            "--processStart \"Discord.exe\"",
-            "--processStart=Discord.exe --process-start-args \"--minimized\"",
+            "--processStart Chat.exe",
+            "--processStart \"Chat.exe\"",
+            "--processStart=Chat.exe --process-start-args \"--minimized\"",
         ] {
-            let app = link(update, arguments, Some("com.squirrel.Discord.Discord"));
-            assert_eq!(app.exe_path, "C:\\Local\\Discord\\Discord.exe");
-            let running = "C:\\Local\\Discord\\app-1.0.9163\\Discord.exe";
+            let app = link(update, arguments, Some("com.squirrel.Chat.Chat"));
+            assert_eq!(app.exe_path, "C:\\Local\\Chat\\Chat.exe");
+            let running = "C:\\Local\\Chat\\app-1.0.9163\\Chat.exe";
             assert_eq!(app_key(&app.exe_path, None), app_key(running, None));
             assert_eq!(app.launch_target(), "C:\\Links\\App.lnk");
         }

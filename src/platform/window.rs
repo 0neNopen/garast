@@ -58,6 +58,13 @@ pub const WM_ICONS_READY: u32 = WM_APP + 1;
 pub const WM_WIN_EVENTS: u32 = WM_APP + 2;
 /// A report from `SystemControls` is ready. `WM_APP + 3` is the tray icon.
 pub const WM_SYSTEM_CHANGED: u32 = WM_APP + 4;
+pub const WM_NET_SPEED: u32 = WM_APP + 9;
+use windows::Win32::System::RemoteDesktop::{
+    WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+};
 /// `AudioWave` has another shape for the wave.
 pub const WM_WAVE_MOVED: u32 = WM_APP + 5;
 /// The Windows key was pressed while the dock replaces it.
@@ -391,6 +398,9 @@ impl OverlayWindow {
                 Some(instance),
                 Some(std::ptr::from_ref::<WindowState>(&state).cast::<c_void>()),
             )?;
+            if surface == Some(Surface::Dock) {
+                let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+            }
             Ok(Self {
                 hwnd,
                 region: None,
@@ -602,6 +612,9 @@ impl Drop for OverlayWindow {
         // late messages find no state.
         unsafe {
             if IsWindow(Some(self.hwnd)).as_bool() {
+                if self._state.surface == Some(Surface::Dock) {
+                    let _ = WTSUnRegisterSessionNotification(self.hwnd);
+                }
                 SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
                 let _ = RemovePropW(self.hwnd, NOT_FULL_SCREEN);
                 let _ = DestroyWindow(self.hwnd);
@@ -907,6 +920,12 @@ unsafe extern "system" fn window_proc(
             }
         }
         WM_ICONS_READY => push(AppEvent::IconsReady),
+        WM_NET_SPEED => push(AppEvent::NetSpeed),
+        WM_WTSSESSION_CHANGE
+            if matches!(wparam.0 as u32, WTS_SESSION_LOCK | WTS_SESSION_UNLOCK) =>
+        {
+            push(AppEvent::SessionLocked(wparam.0 as u32 == WTS_SESSION_LOCK))
+        }
         WM_SYSTEM_CHANGED => push(AppEvent::SystemChanged),
         WM_WAVE_MOVED => push(AppEvent::WaveMoved),
         WM_CLIPBOARDUPDATE => push(AppEvent::ClipboardChanged),

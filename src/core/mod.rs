@@ -3,6 +3,7 @@
 pub mod animation;
 pub mod app_actions;
 pub mod app_identity;
+pub mod audio_identity;
 pub mod calendar;
 pub mod clipboard_state;
 pub mod contrast;
@@ -18,6 +19,7 @@ pub mod geometry;
 pub mod input_catalog;
 pub mod launcher_state;
 pub mod mixer_state;
+pub mod net_state;
 pub mod open_windows;
 pub mod osd;
 pub mod overview_state;

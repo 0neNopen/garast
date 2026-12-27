@@ -625,6 +625,7 @@ impl TextStyle {
 /// What the zones of the island show.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IslandContent {
+    pub badge: Option<crate::core::net_state::Badge>,
     /// Wi-Fi, volume and the Control Center.
     pub controls: [Symbol; 3],
     pub power: Power,
@@ -1433,6 +1434,7 @@ impl Renderer {
         state: &DockState,
         layout: &DockLayoutSnapshot,
         island: &IslandContent,
+        tones: &crate::ui::tones::DockTones,
         is_bent: bool,
     ) -> Result<()> {
         let dpi = surface.dpi_scale();
@@ -1474,6 +1476,12 @@ impl Renderer {
         glass.extend(tooltip);
         let hovered = state.hovered().filter(|_| state.dragging().is_none());
         // A button is lit as long as what it opened.
+        let inks = self.inks();
+        let local = |target, fallback: Ink| {
+            tones
+                .share(target)
+                .map_or(fallback, |share| inks[0].toward(&inks[1], share))
+        };
         let opener = state.opener();
         let is_lit = |target| hovered == Some(target) || opener == Some(target);
         self.render(surface, &glass, s, |canvas| {
@@ -1489,6 +1497,7 @@ impl Renderer {
                 canvas.separator(divider);
             }
             if let Some(slot) = &layout.launcher {
+                let ink = local(DockTarget::Launcher, ink);
                 if is_lit(DockTarget::Launcher) {
                     canvas.highlight(&place(slot), theme::BUTTON_RADIUS * s);
                 }
@@ -1497,29 +1506,37 @@ impl Renderer {
                 canvas.symbol(Symbol::Launcher, &symbol, ink.primary);
             }
             for zone in layout.island.iter().flat_map(|island| &island.zones) {
-                if is_lit(zone.target) {
-                    let inset = (theme::DOCK_CORNER_RADIUS - theme::BUTTON_RADIUS) * s;
-                    let button = place(&zone.area.inset(inset, inset));
-                    canvas.highlight(&button, theme::BUTTON_RADIUS * s);
-                }
-                let symbol = |canvas: &mut Canvas, symbol, rect: &RectF| {
-                    canvas.symbol(symbol, &place_symbol(rect), ink.primary);
-                };
-                match (zone.target, zone.content.as_slice()) {
-                    (DockTarget::Tray, [icon]) => symbol(canvas, Symbol::ChevronUp, icon),
-                    (DockTarget::Clock, [room]) => {
-                        Painter::new(canvas).dock_clock(room, &island.clock);
+                let ink = local(zone.target, ink);
+                canvas.with(ink, s, |canvas| {
+                    if is_lit(zone.target) {
+                        let inset = (theme::DOCK_CORNER_RADIUS - theme::BUTTON_RADIUS) * s;
+                        let button = place(&zone.area.inset(inset, inset));
+                        canvas.highlight(&button, theme::BUTTON_RADIUS * s);
                     }
-                    (DockTarget::Battery, [room]) => {
-                        let mut painter = Painter::new(canvas);
-                        painter.battery_with_text(room, &island.power, island.shows_percent);
-                    }
-                    (_, icons) => {
-                        for (icon, control) in icons.iter().zip(island.controls) {
-                            symbol(canvas, control, icon);
+                    let symbol = |canvas: &mut Canvas, symbol, rect: &RectF| {
+                        canvas.symbol(symbol, &place_symbol(rect), ink.primary);
+                    };
+                    match (zone.target, zone.content.as_slice()) {
+                        (DockTarget::Tray, [icon]) => symbol(canvas, Symbol::ChevronUp, icon),
+                        (DockTarget::Clock, [room]) => {
+                            Painter::new(canvas).dock_clock(room, &island.clock);
+                        }
+                        (DockTarget::NetSpeed, [room]) => {
+                            if let Some(badge) = island.badge {
+                                Painter::new(canvas).speed_badge(room, badge);
+                            }
+                        }
+                        (DockTarget::Battery, [room]) => {
+                            let mut painter = Painter::new(canvas);
+                            painter.battery_with_text(room, &island.power, island.shows_percent);
+                        }
+                        (_, icons) => {
+                            for (icon, control) in icons.iter().zip(island.controls) {
+                                symbol(canvas, control, icon);
+                            }
                         }
                     }
-                }
+                });
             }
             if let Some(ring) = &layout.drop_ring {
                 canvas.ring(&place_icon(ring));
@@ -1532,6 +1549,7 @@ impl Renderer {
                 let icon = place_icon(&icon.inset(-grows, -grows));
                 canvas.icon(item.key(), item.name(), &icon, opacity);
                 if let Some(dots) = &layout.dots[index] {
+                    let ink = local(DockTarget::App(index), ink);
                     let color = if dots.focused {
                         ink.dot_active
                     } else {
@@ -2120,6 +2138,20 @@ impl Canvas<'_> {
         self.outline(rect, radius, width, color);
     }
 
+    pub fn hairline(&self, a: (f32, f32), b: (f32, f32), width: f32, color: ColorRgba) {
+        let point = |(x, y)| Vector2 { X: x, Y: y };
+        // SAFETY: brush and stroke belong to this drawing context.
+        unsafe {
+            self.gpu.context.DrawLine(
+                point(a),
+                point(b),
+                self.solid(color),
+                width,
+                &self.gpu.round_stroke,
+            );
+        }
+    }
+
     /// A close cross with round caps, above its shadow.
     pub fn cross(&self, rect: &RectF, stroke: f32, color: ColorRgba) {
         let spread = theme::MARK_SHADOW_SPREAD;
@@ -2613,6 +2645,7 @@ pub(crate) mod tests {
         assert!(!renderer.has_icon("app3"));
 
         let room = IslandRoom {
+            net_speed: None,
             clock: 40.0,
             battery: Some(64.0),
         };
@@ -2621,6 +2654,7 @@ pub(crate) mod tests {
             ..DockFrame::of(&Config::default(), false, room)
         };
         let content = IslandContent {
+            badge: None,
             controls: [Symbol::Wifi(3), Symbol::Volume(2), Symbol::Sliders],
             power: Power {
                 battery: Some(Battery {
@@ -2665,7 +2699,14 @@ pub(crate) mod tests {
                 state.set_label_width(label);
                 let layout = compute_dock_layout(&state, &dock, (vw, vh));
                 renderer
-                    .render_dock(&mut surface, &state, &layout, &content, false)
+                    .render_dock(
+                        &mut surface,
+                        &state,
+                        &layout,
+                        &content,
+                        &Default::default(),
+                        false,
+                    )
                     .unwrap();
                 // Paint once more without presenting, to read the pixels.
                 let icon = layout.icons[0];
@@ -2708,7 +2749,14 @@ pub(crate) mod tests {
         let state = sample_state();
         let layout = compute_dock_layout(&state, &dock, (800.0, 127.0));
         renderer
-            .render_dock(&mut surface, &state, &layout, &content, false)
+            .render_dock(
+                &mut surface,
+                &state,
+                &layout,
+                &content,
+                &Default::default(),
+                false,
+            )
             .unwrap();
         renderer.trim();
     }
@@ -2776,6 +2824,7 @@ pub(crate) mod tests {
         let dock = DockFrame::of(&Config::default(), false, IslandRoom::default());
         let layout = compute_dock_layout(&state, &dock, (800.0, 127.0));
         let content = IslandContent {
+            badge: None,
             controls: [Symbol::Wifi(3), Symbol::Volume(2), Symbol::Sliders],
             power: Power::default(),
             shows_percent: false,
@@ -2784,7 +2833,14 @@ pub(crate) mod tests {
         let pills = layout.pills().len();
         for (is_bent, panes) in [(false, pills), (true, 0), (false, pills)] {
             renderer
-                .render_dock(&mut surface, &state, &layout, &content, is_bent)
+                .render_dock(
+                    &mut surface,
+                    &state,
+                    &layout,
+                    &content,
+                    &Default::default(),
+                    is_bent,
+                )
                 .unwrap();
             let shown = surface.panes.iter().filter(|pane| pane.placed.is_some());
             // The name of an app always has its own.

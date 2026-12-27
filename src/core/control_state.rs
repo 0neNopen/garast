@@ -78,6 +78,7 @@ pub enum Brightness {
 pub struct SystemStatus {
     pub wifi: Radio,
     pub network: Option<Network>,
+    pub uplink: Option<u128>,
     pub bluetooth: Radio,
     /// `None` without any audio device.
     pub volume: Option<Volume>,
