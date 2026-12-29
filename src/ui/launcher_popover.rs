@@ -22,6 +22,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 
 use crate::core::animation::Spring1D;
 use crate::core::app_actions::{self, AppAction};
+use crate::core::contrast::LightMap;
 use crate::core::events::{Key, KeyPress, Surface};
 use crate::core::geometry::RectF;
 use crate::core::launcher_state::{Filter, Item, LauncherState, LocalFile, Section, COLUMNS};
@@ -29,12 +30,14 @@ use crate::core::system_catalog::{Action, SystemEntry};
 use crate::dock_store::PinnedApp;
 use crate::platform::clipboard;
 use crate::platform::icons::IconRequest;
+use crate::platform::user_profile::{initial, Profile};
 use crate::platform::window::EventQueue;
 use crate::ui::compositor::{Glass, Renderer, Rim, TextAlign, TextStyle};
 use crate::ui::icons_vec::Symbol;
 use crate::ui::painter::Painter;
 use crate::ui::popover::{Armed, Buttons, Placement, PopoverWindow};
 use crate::ui::theme;
+use crate::ui::tones::Tones;
 use card::Card;
 
 /// What a click or Enter asks for.
@@ -60,6 +63,8 @@ pub struct Subject {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reaction {
     Nothing,
+    Profile,
+    Power,
     /// Something looks different.
     Changed,
     Close,
@@ -80,16 +85,19 @@ impl Reaction {
 
 // ----- layout -------------------------------------------------------------
 
-/// The field and one row of apps.
-const MIN_HEIGHT: f32 = 200.0;
+/// Leave one complete row below the section title, even on a short screen.
+const MIN_HEIGHT: f32 =
+    INSET + FIELD_HEIGHT + FIELD_GAP + TITLE_HEIGHT + CELL_HEIGHT + BOTTOM + FOOTER_HEIGHT;
 /// Between the edge of the pane and everything in it.
 const INSET: f32 = 12.0;
 const FIELD_HEIGHT: f32 = 40.0;
 const FIELD_GAP: f32 = 4.0;
-/// Below the last item, also where the pane cuts off what scrolls.
+const PROFILE_KEY: &str = "\0launcher-profile";
+const FOOTER_HEIGHT: f32 = 48.0;
+/// Space between the scrolling clip and the footer.
 const BOTTOM: f32 = 6.0;
 const TITLE_HEIGHT: f32 = 28.0;
-const CELL_HEIGHT: f32 = 90.0;
+const CELL_HEIGHT: f32 = 97.0;
 const CELL_ICON: f32 = 40.0;
 const ROW_HEIGHT: f32 = 44.0;
 const ROW_ICON: f32 = 28.0;
@@ -139,6 +147,8 @@ fn pane_in(room: (f32, f32), s: f32, dpi_scale: f32, spread: f32) -> RectF {
 /// Everything that reacts to the pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Target {
+    Profile,
+    Power,
     Item(usize),
     /// A tab, or the title of a group that has more to show there.
     Filter(Filter),
@@ -165,6 +175,9 @@ impl Title {
 /// nothing had been scrolled.
 #[derive(Debug, Default)]
 struct Layout {
+    footer: RectF,
+    profile: RectF,
+    power: RectF,
     field: RectF,
     /// Around the tabs. Empty above the grid, which has none.
     track: RectF,
@@ -182,12 +195,28 @@ struct Layout {
 impl Layout {
     fn new(state: &LauncherState, pane: &RectF, s: f32) -> Self {
         let (left, width) = (pane.x + INSET * s, pane.w - 2.0 * INSET * s);
+        let footer = RectF::new(
+            pane.x,
+            pane.bottom() - FOOTER_HEIGHT * s,
+            pane.w,
+            FOOTER_HEIGHT * s,
+        );
+        let power = RectF::new(
+            left + width - 34. * s,
+            footer.center_y() - 17. * s,
+            34. * s,
+            34. * s,
+        );
+        let profile = RectF::new(left, footer.center_y() - 19. * s, 240. * s, 38. * s);
         let field = RectF::new(left, INSET * s, width, FIELD_HEIGHT * s);
         if state.is_grid() {
             let top = field.bottom() + FIELD_GAP * s;
             let layout = Self {
                 field,
-                view: RectF::new(pane.x, top, pane.w, pane.h - top - BOTTOM * s),
+                view: RectF::new(pane.x, top, pane.w, footer.y - top - BOTTOM * s),
+                footer,
+                profile,
+                power,
                 ..Self::default()
             };
             return layout.with_grid(state, left, width, s);
@@ -196,7 +225,7 @@ impl Layout {
         let tabs = state.filters().len() as f32 * TAB.0 + 2.0 * TRACK_PAD;
         let track = RectF::new(left, top, tabs * s, (TAB.1 + 2.0 * TRACK_PAD) * s);
         let list = track.bottom() + FIELD_GAP * s;
-        let height = pane.h - INSET * s - top;
+        let height = footer.y - INSET * s - top;
         let has_card = !state.is_empty() && height >= card::LEAST_HEIGHT * s;
         let column = if has_card { width * LIST_SHARE } else { width };
         let beside = left + column + GUTTER * s;
@@ -204,8 +233,11 @@ impl Layout {
         let layout = Self {
             field,
             track,
-            view: RectF::new(pane.x, list, beside - pane.x, pane.h - list - BOTTOM * s),
+            view: RectF::new(pane.x, list, beside - pane.x, footer.y - list - BOTTOM * s),
             card: has_card.then_some(card),
+            footer,
+            profile,
+            power,
             ..Self::default()
         };
         layout.with_rows(state, left, column, s)
@@ -342,6 +374,14 @@ impl Page {
         let is_small = self.spread.is_settled() && self.spread.target() == 0.0;
         let spread = if is_small { 0.0 } else { 1.0 };
         pane_in(self.room, self.scale, self.dpi_scale, spread)
+    }
+
+    fn above_power(&self, mut place: Placement, (x, y): (f32, f32)) -> Placement {
+        let power = self.layout.power;
+        place.anchor_x = x + power.center_x();
+        place.bottom = y + power.y - 6. * self.scale;
+        place.scale = self.scale;
+        place
     }
 
     fn lay_out(&mut self) {
@@ -617,6 +657,14 @@ impl Page {
     }
 
     fn hit_test(&self, x: f32, y: f32) -> Option<Target> {
+        if self.layout.footer.contains(x, y) {
+            return [
+                (self.layout.profile, Target::Profile),
+                (self.layout.power, Target::Power),
+            ]
+            .into_iter()
+            .find_map(|(area, target)| area.contains(x, y).then_some(target));
+        }
         let tab = self.tabs().find(|(_, area)| area.contains(x, y));
         if let Some((filter, _)) = tab {
             return Some(Target::Filter(filter));
@@ -679,18 +727,27 @@ impl Page {
         self.buttons.press(on);
     }
 
-    /// Returns what was clicked, unless it only concerns the launcher itself.
-    fn release(&mut self, on: Option<Target>) -> Option<(AppAction, Choice)> {
-        let (index, place) = match self.buttons.release(on)? {
-            Target::Item(index) => (index, 0),
-            Target::Action(place) => (self.state.selected()?, place),
+    fn release(&mut self, on: Option<Target>) -> Reaction {
+        let Some(hit) = self.buttons.release(on) else {
+            return Reaction::Changed;
+        };
+        let chosen = match hit {
+            Target::Profile => return Reaction::Profile,
+            Target::Power => return Reaction::Power,
+            Target::Item(index) => self.use_item(index, 0, Instant::now()),
+            Target::Action(place) => self
+                .state
+                .selected()
+                .and_then(|index| self.use_item(index, place, Instant::now())),
             Target::Filter(filter) => {
                 let is_new = self.state.set_filter(filter);
                 self.edited(is_new);
-                return None;
+                None
             }
         };
-        self.use_item(index, place, Instant::now())
+        chosen.map_or(Reaction::Changed, |(action, choice)| {
+            Reaction::Use(action, choice)
+        })
     }
 
     /// The handle on the right, if there is more than the view has room for.
@@ -725,19 +782,27 @@ impl Page {
         self.state.is_empty().then_some(note)
     }
 
-    fn draw(&self, painter: &mut Painter, glass: &Glass) {
+    fn draw(&self, painter: &mut Painter, glass: &Glass, profile: &Profile, tones: &Tones) {
         painter.canvas.glass(glass);
-        self.draw_field(painter);
+        // The caret and the hint are at the leading edge of the search field.
+        let leading = |area: RectF| RectF {
+            w: area.w.min(180. * self.scale),
+            ..area
+        };
+        tones.draw(painter.canvas, &leading(self.layout.field), |p| {
+            self.draw_field(p)
+        });
         if !self.state.is_grid() {
-            self.draw_tabs(painter);
+            tones.draw(painter.canvas, &self.layout.track, |p| self.draw_tabs(p));
         }
         painter.canvas.clipped(&self.layout.view, |canvas| {
             let painter = &mut Painter::new(canvas);
             for title in &self.layout.titles {
-                self.draw_title(painter, title);
+                let label = leading(self.on_screen(&title.area));
+                tones.draw(painter.canvas, &label, |p| self.draw_title(p, title));
             }
             for (index, rect) in self.visible(0.0) {
-                self.draw_item(painter, index, &rect);
+                tones.draw(painter.canvas, &rect, |p| self.draw_item(p, index, &rect));
             }
             if let Some(note) = self.note() {
                 let view = self.layout.view;
@@ -750,7 +815,61 @@ impl Page {
             let color = painter.ink.dot_running;
             painter.canvas.mark(&thumb, thumb.w / 2.0, color);
         }
-        self.draw_card(painter);
+        if let Some(card) = self.layout.card {
+            tones.draw(painter.canvas, &card, |p| self.draw_card(p));
+        }
+        self.draw_footer(painter, profile, tones);
+    }
+
+    fn draw_footer(&self, painter: &mut Painter, profile: &Profile, tones: &Tones) {
+        let (s, ink) = (painter.s, painter.ink);
+        let (bar, user, power) = (self.layout.footer, self.layout.profile, self.layout.power);
+        let hair = 1. / self.dpi_scale;
+        painter.canvas.clipped(&bar, |canvas| {
+            canvas.fill(
+                &self.pane().inset(hair, hair),
+                theme::PANE_RADIUS * s - hair,
+                ink.film.with_alpha(0.045),
+            );
+        });
+        painter
+            .canvas
+            .rule(&RectF::new(user.x, bar.y, power.right() - user.x, hair));
+
+        tones.draw(painter.canvas, &power, |painter| {
+            painter.canvas.recess(&power, power.w / 2.);
+            if let Some(pressed) = self.pointer_on(Target::Power) {
+                painter.highlight(&power, power.h / 2., pressed);
+            }
+            let glyph = painter.square(power.center_x(), power.center_y(), 18.);
+            painter
+                .canvas
+                .symbol(Symbol::ShutDown, &glyph, painter.ink.primary);
+        });
+        tones.draw(painter.canvas, &user, |painter| {
+            let ink = painter.ink;
+            if let Some(pressed) = self.pointer_on(Target::Profile) {
+                painter.highlight(&user, user.h / 2., pressed);
+            }
+            let photo = painter.square(user.x + 19. * s, user.center_y(), 30.);
+            if profile.picture.is_some() {
+                painter.canvas.icon(PROFILE_KEY, "", &photo, 1.);
+            } else {
+                painter.canvas.fill(&photo, photo.w / 2., ink.film);
+                painter.label(
+                    &initial(&profile.name),
+                    &photo,
+                    TextAlign::Center,
+                    ink.primary,
+                );
+            }
+            painter
+                .canvas
+                .outline(&photo, photo.w / 2., hair, ink.primary.with_alpha(0.22));
+            let x = photo.right() + 10. * s;
+            let label = RectF::new(x, user.y, user.right() - x - 12. * s, user.h);
+            painter.label(&profile.name, &label, TextAlign::Leading, ink.primary);
+        });
     }
 
     fn draw_field(&self, painter: &mut Painter) {
@@ -999,6 +1118,7 @@ fn draw_question(painter: &mut Painter, entry: &SystemEntry, row: &RectF) {
 // ----- window -------------------------------------------------------------
 
 pub struct LauncherPopover {
+    profile: Arc<Profile>,
     /// `None` while it is closed.
     page: Option<Page>,
     window: PopoverWindow,
@@ -1007,9 +1127,22 @@ pub struct LauncherPopover {
 impl LauncherPopover {
     pub fn new(queue: Rc<EventQueue>) -> Result<Self> {
         Ok(Self {
+            profile: Arc::default(),
             page: None,
             window: PopoverWindow::with_focus(Surface::Launcher, queue)?,
         })
+    }
+
+    pub fn set_light(&mut self, light: LightMap) {
+        self.window.set_light(light);
+    }
+
+    pub fn set_profile(&mut self, profile: Arc<Profile>) {
+        self.profile = profile;
+    }
+
+    pub fn power_place(&self, place: Placement) -> Option<Placement> {
+        Some(self.page.as_ref()?.above_power(place, self.window.origin()))
     }
 
     pub fn dismiss(&mut self) {
@@ -1084,9 +1217,11 @@ impl LauncherPopover {
     }
 
     /// Returns what was clicked, unless it only concerns the launcher itself.
-    pub fn release(&mut self, x: i32, y: i32) -> Option<(AppAction, Choice)> {
+    pub fn release(&mut self, x: i32, y: i32) -> Reaction {
         let on = self.hit_test(x, y);
-        self.page.as_mut()?.release(on)
+        self.page
+            .as_mut()
+            .map_or(Reaction::Nothing, |page| page.release(on))
     }
 
     /// Returns whether something looks different.
@@ -1184,11 +1319,14 @@ impl LauncherPopover {
         self.page.as_ref().is_some_and(Page::is_moving)
     }
 
-    pub fn tick(&mut self, dt: f32) {
+    /// Returns whether an open session menu needs to follow its button.
+    pub fn tick(&mut self, dt: f32) -> bool {
         self.window.tick(dt);
-        if let Some(page) = &mut self.page {
+        self.page.as_mut().is_some_and(|page| {
+            let x = page.layout.power.x;
             page.tick(dt);
-        }
+            x != page.layout.power.x
+        })
     }
 
     /// Draws a frame. Does nothing while the launcher is closed.
@@ -1196,6 +1334,11 @@ impl LauncherPopover {
         let Some(page) = &self.page else {
             return Ok(());
         };
+        if let Some(image) = &self.profile.picture {
+            if !renderer.has_icon(PROFILE_KEY) {
+                renderer.upload_icon(PROFILE_KEY, Some(image))?;
+            }
+        }
         let glass = Glass {
             rect: page.pane(),
             radius: theme::PANE_RADIUS * page.scale,
@@ -1203,8 +1346,9 @@ impl LauncherPopover {
             rim: Rim::Control,
         };
         self.window.limit_to(&page.extent());
+        let tones = self.window.tones(renderer);
         self.window.render(renderer, &[glass], |canvas| {
-            page.draw(&mut Painter::new(canvas), &glass);
+            page.draw(&mut Painter::new(canvas), &glass, &self.profile, &tones);
         })
     }
 }
@@ -1269,7 +1413,11 @@ mod tests {
 
     fn click(page: &mut Page, target: Target) -> Option<(AppAction, Choice)> {
         page.press(Some(target));
-        page.release(Some(target))
+        match page.release(Some(target)) {
+            Reaction::Use(action, choice) => Some((action, choice)),
+            Reaction::Changed => None,
+            _ => panic!(),
+        }
     }
 
     /// The middle of a button on the card.
@@ -1295,6 +1443,107 @@ mod tests {
     }
 
     #[test]
+    fn launcher_footer_tracks_the_pane_and_stays_out_of_the_scroll_region() {
+        for dpi in [96, 120, 144, 192] {
+            for height in [900, 1200, 1600] {
+                let place = place(dpi, height, 1.);
+                let mut page = page(12, 60, &place);
+                for search in [false, true] {
+                    if search {
+                        type_in(&mut page, "app");
+                    }
+                    for spread in [0., 0.3, 0.7, 1.] {
+                        page.spread.snap_to(spread);
+                        page.lay_out();
+                        let p = page.pane();
+                        let l = &page.layout;
+                        let s = page.scale;
+                        assert!((l.footer.bottom() - p.bottom()).abs() < 0.01);
+                        assert!((l.footer.h - 48. * s).abs() < 0.01);
+                        assert_eq!(l.footer.w, p.w);
+                        assert!(l.view.bottom() < l.footer.y && l.view.h > 0.);
+                        if let Some(card) = l.card {
+                            assert!(card.bottom() < l.footer.y);
+                        }
+                        assert!(l.profile.right() < l.power.x && l.profile.x > p.x);
+                        assert_eq!((l.power.w, l.power.h), (34. * s, 34. * s));
+                        assert!((l.power.right() - p.right() + INSET * s).abs() < 0.01);
+                        for (area, target) in
+                            [(l.profile, Target::Profile), (l.power, Target::Power)]
+                        {
+                            assert!(area.y >= l.footer.y && area.bottom() <= l.footer.bottom());
+                            assert_eq!(
+                                page.hit_test(area.center_x(), area.center_y()),
+                                Some(target)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn power_menu_follows_the_button_and_fits_above_the_footer() {
+        for dpi in [96, 120, 144, 192] {
+            let mut p = place(dpi, 1080, 1.);
+            p.top_clearance_dip = 300.;
+            p.monitor.bounds.right = 1280;
+            p.anchor_x = 640. / p.monitor.dpi_scale();
+            let mut page = page(12, 24, &p);
+            assert!(page.layout.items[0].bottom() <= page.layout.view.bottom() + 0.01);
+            let frame = p.rect(page.room.0, page.room.1);
+            for spread in [0., 0.5, 1.] {
+                page.spread.snap_to(spread);
+                page.lay_out();
+                let at = page.above_power(p, (frame.x, frame.y));
+                let power = page.layout.power;
+                assert!((at.anchor_x - frame.x - power.center_x()).abs() < 0.01);
+                assert!((at.bottom - frame.y - power.y + 6. * page.scale).abs() < 0.01);
+                let scale = at.fit(theme::GLASS_MENU_WIDTH, 161.);
+                let menu = at.rect(theme::GLASS_MENU_WIDTH * scale, 161. * scale);
+                assert!(menu.x > 0. && menu.right() < 1280. / p.monitor.dpi_scale());
+                assert!(menu.y >= p.top_clearance_dip && menu.bottom() < frame.y + power.y);
+                assert!(menu.x <= at.anchor_x && menu.right() >= at.anchor_x);
+            }
+        }
+    }
+
+    #[test]
+    fn four_grid_rows_fit_without_a_scrollbar_or_a_partial_fifth_icon() {
+        let p = place(96, 1200, 1.);
+        let full = page(12, 12, &p);
+        assert!(full.layout.items[23].bottom() <= full.layout.view.bottom());
+        assert!(full.thumb().is_none());
+        let extra = page(12, 13, &p);
+        assert!(extra.thumb().is_some());
+        assert!(extra.layout.items[24].y + 9. >= extra.layout.view.bottom());
+    }
+
+    #[test]
+    fn launcher_footer_clicks_are_distinct_from_keyboard_selection() {
+        let mut page = page(2, 20, &place(96, 1200, 1.));
+        type_in(&mut page, "app");
+        settle(&mut page);
+        page.key(press(VK_DOWN));
+        let selected = page.state.selected();
+        for (target, expected) in [
+            (Target::Profile, Reaction::Profile),
+            (Target::Power, Reaction::Power),
+        ] {
+            page.press(Some(target));
+            assert_eq!(page.release(Some(target)), expected);
+            assert_eq!(page.state.selected(), selected);
+            page.press(Some(target));
+            assert_eq!(page.release(None), Reaction::Changed);
+        }
+        assert!(matches!(
+            page.key(press(VK_RETURN)),
+            Reaction::Use(_, Choice::Launch(_))
+        ));
+    }
+
+    #[test]
     fn the_launcher_stays_out_of_the_top_clearance() {
         for dpi in [96, 120, 144, 192] {
             for height in [1600, 1200, 1080, 900] {
@@ -1306,10 +1555,10 @@ mod tests {
                     assert_eq!(rect.bottom(), place.bottom);
                     let monitor = 1920.0 / place.monitor.dpi_scale();
                     assert!((rect.center_x() - monitor / 2.0).abs() < 0.01, "centered");
-                    assert!(s <= scale && room.1 <= 440.0 * s + 0.01);
+                    assert!(s <= scale && room.1 <= 560.0 * s + 0.01);
                     // There is always room for the field and for some apps.
                     assert!(room.1 >= 200.0 * s, "{height} px, {dpi} dpi");
-                    for (spread, width) in [(0.0, 580.0), (0.4, 608.0), (1.0, 650.0)] {
+                    for (spread, width) in [(0.0, 660.0), (0.4, 692.0), (1.0, 740.0)] {
                         let k = place.monitor.dpi_scale();
                         let pane = pane_in(room, s, k, spread);
                         assert!((pane.w - width * s).abs() <= 1.0 / k + 0.01);
@@ -1321,11 +1570,33 @@ mod tests {
             }
         }
         let (room, s) = room_of(&place(96, 1200, 1.0));
-        assert_eq!((room, s), ((650.0, 440.0), 1.0));
+        assert_eq!((room, s), ((740.0, 560.0), 1.0));
         assert_eq!(
             pane_in(room, s, 1.0, 0.0),
-            RectF::new(35.0, 0.0, 580.0, 440.0)
+            RectF::new(40.0, 0.0, 660.0, 560.0)
         );
+    }
+
+    #[test]
+    fn launcher_fits_a_narrow_monitor_at_every_scale() {
+        for dpi in [96, 120, 144, 192] {
+            for clearance in [0., 24., 150., 300.] {
+                let mut p = place(dpi, 1080, 1.4);
+                p.monitor.bounds.right = 1280;
+                p.top_clearance_dip = clearance;
+                let k = p.monitor.dpi_scale();
+                p.anchor_x = 640. / k;
+                let (room, s) = room_of(&p);
+                let r = p.rect(room.0, room.1);
+                assert!(s > 0. && r.y >= clearance && r.bottom() <= p.bottom + 0.01);
+                assert!(r.x > 0. && r.right() < 1280. / k);
+                for spread in [0., 0.25, 0.5, 0.75, 1.] {
+                    let pane = pane_in(room, s, k, spread);
+                    assert!((r.x + pane.center_x() - p.anchor_x).abs() < 0.01);
+                    assert!(pane.x >= 0. && pane.right() <= room.0 + 0.01);
+                }
+            }
+        }
     }
 
     #[test]
@@ -1368,7 +1639,8 @@ mod tests {
             items,
             ..
         } = &page.layout;
-        assert!(field.bottom() < view.y && view.bottom() < 440.0);
+        assert!(field.bottom() < view.y && view.bottom() < 560.0);
+        assert_eq!(items[0].w, 106.0);
         assert_eq!(items.len(), 28);
         assert_eq!(titles.len(), 2);
         for (row, first) in [(0, 0), (1, 6), (2, 8), (3, 14)] {
@@ -1459,7 +1731,8 @@ mod tests {
         assert_eq!(on(&page, first.center_x(), view.bottom() + 3.0), None);
         let visible: Vec<usize> = page.visible(0.0).map(|(index, _)| index).collect();
         assert!(visible.contains(&6) && !visible.contains(&59));
-        assert!(visible.len() < 40);
+        let rows = ((view.bottom() - (first.y - first.h)) / first.h).ceil() as usize;
+        assert_eq!(visible, (0..rows * COLUMNS).collect::<Vec<_>>());
         assert!(
             page.visible(100.0).count() > visible.len(),
             "icons load early"
@@ -1511,10 +1784,10 @@ mod tests {
         assert_eq!(page.key(press(VK_RETURN)), open);
         let on = |index| Some(Target::Item(index));
         page.press(on(1));
-        assert_eq!(page.release(on(2)), None, "released elsewhere");
+        assert_eq!(page.release(on(2)), Reaction::Changed, "released elsewhere");
         page.press(on(1));
-        assert_eq!(page.release(on(1)), Some((AppAction::Open, second)));
-        assert_eq!(page.release(on(1)), None, "without a press");
+        assert_eq!(page.release(on(1)), Reaction::Use(AppAction::Open, second));
+        assert_eq!(page.release(on(1)), Reaction::Changed, "without a press");
 
         "18406 * 15".chars().for_each(|c| {
             page.typed(c);
@@ -1578,6 +1851,11 @@ mod tests {
             let area = launcher.page.as_ref().unwrap().layout.items[7];
             let k = dpi as f32 / 96.0;
             let at = ((area.center_x() * k) as i32, (area.center_y() * k) as i32);
+            let layout = &launcher.page.as_ref().unwrap().layout;
+            for area in [layout.profile, layout.power, layout.footer] {
+                let pt = ((area.center_x() * k) as i32, (area.center_y() * k) as i32);
+                assert_eq!(launcher.subject(Some(pt)), None);
+            }
             let found = launcher.subject(Some(at)).unwrap();
             assert_eq!(found.choice, Choice::Launch(app("App 007")));
             assert_eq!(found.actions[0], AppAction::Open);
@@ -1942,7 +2220,17 @@ mod tests {
             for ink in [Ink::LIGHT, Ink::DARK] {
                 let mut red = |page: &Page| {
                     let frame = renderer.pixels(&surface, ink, |canvas| {
-                        page.draw(&mut Painter::new(canvas), &glass);
+                        page.draw(
+                            &mut Painter::new(canvas),
+                            &glass,
+                            &Profile::default(),
+                            &Tones {
+                                light: None,
+                                inks: [ink; 2],
+                                origin: (0, 0),
+                                dpi_scale: scale,
+                            },
+                        );
                     });
                     frame.places(|[b, _, r, _]| r.saturating_sub(*b) > 100)
                 };
@@ -1998,7 +2286,7 @@ mod tests {
         let mut page = page(0, 60, &place(96, 1200, 1.0));
         page.wheel(-1000.0);
         let end = page.scroll.target();
-        page.set_apps(&[], Arc::new(apps(30)));
+        page.set_apps(&[], Arc::new(apps(42)));
         assert!(page.scroll.target() < end, "the list is shorter");
         assert!(page.scroll.target() > 0.0);
         page.set_apps(&[], Arc::new(Vec::new()));
@@ -2043,7 +2331,17 @@ mod tests {
                         rim: Rim::Control,
                     };
                     let frame = renderer.pixels(&surface, ink, |canvas| {
-                        page.draw(&mut Painter::new(canvas), &glass);
+                        page.draw(
+                            &mut Painter::new(canvas),
+                            &glass,
+                            &Profile::default(),
+                            &Tones {
+                                light: None,
+                                inks: [ink; 2],
+                                origin: (0, 0),
+                                dpi_scale: scale,
+                            },
+                        );
                     });
                     let blue = frame.places(|[b, _, r, _]| b.saturating_sub(*r) > 100);
                     let field = page.layout.field.to_px(scale);
@@ -2101,9 +2399,11 @@ mod tests {
             let k = dpi as f32 / 96.0;
             let width = |launcher: &LauncherPopover| launcher.window().bounds().width() as f32 / k;
             assert!(
-                (width(&launcher) - 580.0).abs() < 1.5,
+                (width(&launcher) - 660.0).abs() < 1.5,
                 "not where it could grow"
             );
+            // Include both footer controls even after the grid expands into search.
+            assert!((window.sample_bounds().width() as f32 / k - 740.).abs() < 1.5);
             let wanted = launcher.missing_icons(&renderer);
             assert!(wanted.len() > 12 && wanted.len() < 50, "{}", wanted.len());
             renderer.upload_icon(&wanted[0].key, None).unwrap();
@@ -2117,7 +2417,7 @@ mod tests {
                 .show(&renderer, &place, &apps(4), installed, files, true)
                 .unwrap();
             launcher.render(&mut renderer).unwrap();
-            assert!((width(&launcher) - 650.0).abs() < 1.5);
+            assert!((width(&launcher) - 740.0).abs() < 1.5);
             // What is selected has a large picture of its own.
             launcher.key(press(VK_DOWN));
             let wanted = launcher.missing_icons(&renderer);

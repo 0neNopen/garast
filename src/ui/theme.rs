@@ -551,9 +551,9 @@ pub const PREVIEW_GAP: f32 = 8.0;
 
 /// The launcher is as high as this, or less on a low monitor. It gets wider for the results,
 /// which have a card beside them.
-pub const LAUNCHER_WIDTH: f32 = 580.0;
-pub const LAUNCHER_WIDTH_RESULTS: f32 = 650.0;
-pub const LAUNCHER_MAX_HEIGHT: f32 = 440.0;
+pub const LAUNCHER_WIDTH: f32 = 660.0;
+pub const LAUNCHER_WIDTH_RESULTS: f32 = 740.0;
+pub const LAUNCHER_MAX_HEIGHT: f32 = 560.0;
 
 /// The settings, an ordinary window. It is less high on a low monitor.
 pub const SETTINGS_WINDOW_SIZE: (f32, f32) = (760.0, 708.0);

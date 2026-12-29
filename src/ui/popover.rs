@@ -414,6 +414,11 @@ impl PopoverWindow {
         self.bounds
     }
 
+    /// Sample the full frame before opening, including where the Launcher can expand.
+    pub fn sample_bounds(&self) -> RectPx {
+        self.frame
+    }
+
     /// Limits the open window to a part of it, in window DIPs. The rest belongs to the
     /// windows below, until the pane needs it.
     pub fn limit_to(&mut self, part: &RectF) {

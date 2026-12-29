@@ -38,6 +38,13 @@ pub enum Command {
 }
 
 impl Command {
+    fn session_symbol(self) -> Option<Symbol> {
+        SESSION
+            .iter()
+            .find(|(cmd, _, _)| *cmd == self)
+            .map(|&(_, icon, _)| icon)
+    }
+
     /// Whether a slip of the pointer would cost work that is not saved.
     fn needs_confirmation(self) -> bool {
         match self {
@@ -63,6 +70,18 @@ const SESSION: [(Command, Symbol, &str); 5] = [
     (Command::Restart, Symbol::Restart, "Restart"),
     (Command::ShutDown, Symbol::ShutDown, "Shut down"),
 ];
+
+/// A compact, labelled alternative to the symbol row in the system menu.
+pub fn session_menu() -> Vec<Entry> {
+    let mut entries = Vec::with_capacity(SESSION.len() + 1);
+    for (command, _, label) in SESSION {
+        if command == Command::Restart {
+            entries.push(Entry::Separator);
+        }
+        entries.push(Entry::Item(command, label.into()));
+    }
+    entries
+}
 
 /// The entries of the menu that Windows opens with Win+X, in the same order.
 pub fn power_menu() -> Vec<Entry> {
@@ -330,7 +349,18 @@ impl Page {
             let area = &choice.area;
             let Some(symbol) = choice.symbol else {
                 let inset = TEXT_INSET * s;
-                let text = RectF::new(area.x + inset, area.y, area.w - 2.0 * inset, area.h);
+                let mut text = area.inset(inset, 0.);
+                if let Some(icon) = choice.command.session_symbol() {
+                    let rect = painter.square(text.x + 8. * s, area.center_y(), 16.);
+                    let color = if self.is_armed(index) {
+                        theme::ColorRgba::hex(0xffffff, 1.)
+                    } else {
+                        ink.primary
+                    };
+                    painter.canvas.symbol(icon, &rect, color);
+                    text.x += 26. * s;
+                    text.w -= 26. * s;
+                }
                 let label = self.label(index);
                 if self.is_armed(index) {
                     painter.leading_on_accent(&label, &text);
@@ -423,6 +453,12 @@ impl GlassMenu {
                 self.page = Some(page);
             }
         }
+        Ok(())
+    }
+
+    pub fn show_session(&mut self, renderer: &Renderer, place: &Placement) -> Result<()> {
+        self.show(renderer, place, None, session_menu())?;
+        self.is_above_icons = true;
         Ok(())
     }
 
@@ -770,6 +806,28 @@ mod tests {
     }
 
     const SECOND: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn session_menu_only_offers_labelled_session_actions_and_requires_confirmation() {
+        let mut p = page(session_menu());
+        assert_eq!(p.layout.choices.len(), SESSION.len());
+        let now = Instant::now();
+        for (i, (command, symbol, label)) in SESSION.into_iter().enumerate() {
+            assert_eq!(p.key(Key::Down, now), None);
+            assert_eq!(p.command(i), command);
+            assert_eq!(command.session_symbol(), Some(symbol));
+            assert_eq!(p.label(i), label);
+            if matches!(command, Command::Restart | Command::ShutDown) {
+                assert_eq!(p.key(Key::Enter, now), None);
+                assert!(p.is_armed(i));
+                assert_eq!(p.key(Key::Enter, now), None);
+                assert!(p.label(i).contains("again"));
+            }
+            assert_eq!(p.key(Key::Enter, now + SECOND), Some(command));
+        }
+        p.key(Key::Down, now);
+        assert_eq!(chosen(&p), Some(Command::Lock));
+    }
 
     #[test]
     fn restart_and_shut_down_need_a_second_click() {

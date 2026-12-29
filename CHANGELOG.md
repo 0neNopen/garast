@@ -1,5 +1,11 @@
 # Garast changelog
 
+## Unreleased · Phase 8
+
+- The tray chevron checks keyboard focus before opening hidden icons after sign-in. It retries while the taskbar wakes up and leaves unfamiliar controls alone.
+- Launcher has a wider six-column grid and more room for search results and details.
+- The Launcher footer opens account settings and a compact power menu. Restart and Shut down require confirmation.
+
 ## v1.0.0 · Phase 7
 
 - Renamed `rust-dock` to Garast. First launch copies eligible settings, layouts, pins, encrypted clipboard items and Energy Saver state while preserving the old profile. A recognized `RustDock` startup command migrates when the Garast entry is absent.

@@ -49,6 +49,10 @@ use windows::Win32::System::Wmi::{
     IWbemServices, WbemLocator, WBEM_FLAG_CONNECT_USE_MAX_WAIT, WBEM_FLAG_FORWARD_ONLY,
     WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_FLAG_RETURN_WBEM_COMPLETE,
 };
+use windows::Win32::UI::Accessibility::{
+    CUIAutomation8, IUIAutomation2, IUIAutomationElement, IUIAutomationInvokePattern,
+    UIA_InvokePatternId,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
     KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_B, VK_CONTROL, VK_D, VK_ESCAPE, VK_LCONTROL, VK_LMENU,
@@ -88,9 +92,8 @@ const BRIGHTNESS_ECHO: Duration = Duration::from_secs(1);
 const RADIO_ECHO: Duration = Duration::from_secs(3);
 /// Lets the hand leave the mouse. Its last movement would wake the PC again.
 const SLEEP_DELAY: Duration = Duration::from_millis(400);
-/// The taskbar gets the focus after about 15 ms, and is ready for a key soon after.
-const TRAY_TIMEOUT: Duration = Duration::from_secs(1);
-const TRAY_SETTLE: Duration = Duration::from_millis(60);
+/// One deadline covers taskbar warm-up, activation and any Start recovery.
+const TRAY_TIMEOUT: Duration = Duration::from_millis(1500);
 /// Clicks that follow each other this quickly are meant as one.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
@@ -1193,20 +1196,197 @@ pub fn toggle_tray(anchor: TrayAnchor) {
     });
 }
 
+/// The first Win+B after sign-in can reach the taskbar while Start still owns
+/// keyboard focus. A window class alone is never permission to press Enter.
+fn is_chevron(id: &str, class: &str, name: &str) -> bool {
+    let id = id.trim().to_lowercase();
+    let class = class.trim().to_lowercase();
+    let name = name.trim().to_lowercase();
+    // Labels can include an accelerator or a shortcut after the localized name.
+    let mut words = name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty());
+    if id.contains("start")
+        || class.contains("start")
+        || id.contains("taskbaroverflow")
+        || id.contains("search")
+        || name.starts_with("taskbar overflow")
+        || matches!(
+            words.next().unwrap_or_default(),
+            "start"
+                | "mulai"
+                | "démarrer"
+                | "inicio"
+                | "iniciar"
+                | "пуск"
+                | "开始"
+                | "開始"
+                | "スタート"
+                | "시작"
+        )
+    {
+        return false;
+    }
+    id == "systemtrayicon"
+        || ["chevron", "showhiddenicons", "overflow"]
+            .iter()
+            .any(|part| id.contains(part))
+        || name
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| matches!(word, "hidden" | "chevron" | "overflow" | "tray"))
+}
+
+fn is_start_host(path: &str) -> bool {
+    super::file_name_lower(path) == "startmenuexperiencehost.exe"
+}
+
+fn foreground_start() -> Option<HWND> {
+    // SAFETY: only query the foreground window. A CoreWindow class alone is
+    // shared by many unrelated apps and is never a reason to send Escape.
+    let window = unsafe { GetForegroundWindow() };
+    let process = super::open_process_for_query(super::window_process_id(window))?;
+    is_start_host(&super::process_image_path(&process)?).then_some(window)
+}
+
+#[derive(Default)]
+struct TrayRetry {
+    attempts: u8,
+    last_attempt: Option<u8>,
+}
+
+impl TrayRetry {
+    fn begin(&mut self, elapsed: Duration) -> bool {
+        if elapsed >= TRAY_TIMEOUT || self.attempts >= self.last_attempt.unwrap_or(3) {
+            return false;
+        }
+        self.attempts += 1;
+        true
+    }
+
+    fn start_leaked(&mut self) {
+        self.last_attempt.get_or_insert((self.attempts + 1).min(3));
+    }
+}
+
+fn focused_chevron(automation: &IUIAutomation2, bar: HWND) -> Option<IUIAutomationElement> {
+    let owner = super::window_process_id(bar);
+    // SAFETY: the worker owns the apartment and all the UIA references.
+    unsafe {
+        let element = automation.GetFocusedElement().ok()?;
+        if owner == 0
+            || element.CurrentProcessId().ok()? as u32 != owner
+            || !element.CurrentHasKeyboardFocus().ok()?.as_bool()
+            || !element.CurrentIsEnabled().ok()?.as_bool()
+        {
+            return None;
+        }
+        is_chevron(
+            &element.CurrentAutomationId().ok()?.to_string(),
+            &element.CurrentClassName().ok()?.to_string(),
+            &element.CurrentName().ok()?.to_string(),
+        )
+        .then_some(element)
+    }
+}
+
+fn activate_chevron(automation: &IUIAutomation2, start: Instant) -> bool {
+    // SAFETY: UIA is confined to this thread. Recheck foreground after COM
+    // calls, since the user can switch away while the provider is answering.
+    unsafe {
+        let bar = GetForegroundWindow();
+        if window_class(bar) != "Shell_TrayWnd" {
+            return false;
+        }
+        let Some(element) = focused_chevron(automation, bar) else {
+            return false;
+        };
+        let invoke = element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId);
+        let ready = |target: &IUIAutomationElement| {
+            start.elapsed() < TRAY_TIMEOUT
+                && target
+                    .CurrentHasKeyboardFocus()
+                    .is_ok_and(|focused| focused.as_bool())
+                && open_overflow().is_none()
+                && bar == GetForegroundWindow()
+                && start.elapsed() < TRAY_TIMEOUT
+        };
+        if let Ok(pattern) = invoke {
+            if !ready(&element) {
+                return false;
+            }
+            // An error may mean the provider timed out after accepting the
+            // request. Do not follow an invocation with a second activation.
+            let _ = pattern.Invoke();
+            return true;
+        }
+        // Older providers may have no Invoke pattern. Verify the *current*
+        // focused element a second time immediately before sending a key.
+        if start.elapsed() >= TRAY_TIMEOUT
+            || !focused_chevron(automation, bar).as_ref().is_some_and(ready)
+        {
+            return false;
+        }
+        press(&[VK_RETURN]);
+        true
+    }
+}
+
 fn open_tray(anchor: &TrayAnchor) {
-    press(&[VK_LWIN, VK_B]); // Moves the focus to these icons.
-                             // Enter must never go to any other window.
-    if !wait_until(TRAY_TIMEOUT, taskbar_has_focus) {
+    let start = Instant::now();
+    let Ok(_sta) = super::OleGuard::new() else {
         return;
-    }
-    std::thread::sleep(TRAY_SETTLE);
-    if !taskbar_has_focus() {
-        return;
-    }
-    press(&[VK_RETURN]);
-    if wait_until(TRAY_TIMEOUT, || open_overflow().is_some()) {
+    };
+    // SAFETY: UIA is created after the STA guard and released before it.
+    let automation: IUIAutomation2 = unsafe {
+        let Ok(client) =
+            CoCreateInstance::<_, IUIAutomation2>(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
+        else {
+            return;
+        };
+        let _ = client.SetConnectionTimeout(120);
+        let _ = client.SetTransactionTimeout(120);
+        client
+    };
+    let mut retry = TrayRetry::default();
+    while retry.begin(start.elapsed()) {
         if let Some(window) = open_overflow() {
-            move_overflow(window, anchor);
+            return move_overflow(window, anchor);
+        }
+        press(&[VK_LWIN, VK_B]);
+        let attempt = Instant::now();
+        let mut activated = false;
+        let mut leaked = false;
+        wait_until(TRAY_TIMEOUT.saturating_sub(start.elapsed()), || {
+            if open_overflow().is_some() || start.elapsed() >= TRAY_TIMEOUT {
+                return true;
+            }
+            if taskbar_has_focus() {
+                if !activated {
+                    activated = activate_chevron(&automation, start);
+                }
+            } else if let Some(menu) = foreground_start() {
+                // SAFETY: never send Escape to a different foreground window.
+                if unsafe { GetForegroundWindow() } == menu {
+                    press(&[VK_ESCAPE]);
+                    leaked = true;
+                    return true;
+                }
+            }
+            !activated && attempt.elapsed() >= Duration::from_millis(420)
+        });
+        if let Some(window) = open_overflow() {
+            return move_overflow(window, anchor);
+        }
+        if leaked {
+            retry.start_leaked();
+            let remaining = TRAY_TIMEOUT.saturating_sub(start.elapsed());
+            if !wait_until(remaining.min(Duration::from_millis(180)), || {
+                foreground_start().is_none()
+            }) {
+                return;
+            }
+        } else if activated {
+            return;
         }
     }
 }
@@ -1278,7 +1458,81 @@ mod tests {
         assert_eq!(rest, paste);
     }
 
-    /// Every quick click would send another Win+B and Enter into the first one.
+    #[test]
+    fn tray_focus_requires_a_positive_match_and_start_always_wins() {
+        for id in [
+            "SystemTrayIcon",
+            "Chevron",
+            "ShowHiddenIcons",
+            "SystemTray.OverflowButton",
+            "SystemTrayIcon_Overflow",
+        ] {
+            assert!(is_chevron(id, "Button", ""));
+        }
+        for name in [
+            "Show hidden icons",
+            "Tray overflow",
+            "Hidden icons",
+            "Chevron",
+            "System tray",
+        ] {
+            assert!(is_chevron("", "Button", name));
+        }
+        for (id, class, name) in [
+            ("StartButton", "Button", "Tray"),
+            ("Taskbar.Start", "Button", "Overflow"),
+            ("Chevron", "Start", "Show hidden icons"),
+            ("Overflow", "StartButton", ""),
+            ("SystemTrayIcon", "Button", "Start"),
+            ("Chevron", "Button", "Mulai"),
+            ("", "", ""),
+            ("SearchBox", "Button", "Search"),
+            ("Taskbar", "", ""),
+            ("SystemTray.Volume", "SystemTrayIcon", "Volume"),
+            ("", "Button", "Portrait"),
+            ("SystemTrayIcon", "Button", "Start (Windows)"),
+            ("Chevron", "Button", "Start menu (Win)"),
+            ("TaskbarOverflowButton", "Button", "Taskbar overflow"),
+            ("SearchButton", "Button", "Search hidden files"),
+        ] {
+            assert!(!is_chevron(id, class, name), "{id} {class} {name}");
+        }
+    }
+
+    #[test]
+    fn tray_cold_boot_retries_have_one_deadline_and_one_start_recovery() {
+        let mut retry = TrayRetry::default();
+        for ms in [0, 410, 820] {
+            assert!(retry.begin(Duration::from_millis(ms)));
+        }
+        assert!(!retry.begin(Duration::from_millis(1230)));
+        let mut retry = TrayRetry::default();
+        assert!(retry.begin(Duration::ZERO));
+        assert!(!retry.begin(Duration::from_millis(1500)));
+        let mut retry = TrayRetry::default();
+        assert!(retry.begin(Duration::ZERO));
+        retry.start_leaked();
+        assert!(retry.begin(Duration::from_millis(220)));
+        retry.start_leaked();
+        assert!(!retry.begin(Duration::from_millis(340)));
+    }
+
+    #[test]
+    fn tray_start_guard_checks_the_owning_executable() {
+        assert!(is_start_host(
+            r"C:\Windows\SystemApps\Shell\StartMenuExperienceHost.exe"
+        ));
+        assert!(is_start_host("STARTMENUEXPERIENCEHOST.EXE"));
+        for name in [
+            "",
+            "Windows.UI.Core.CoreWindow",
+            "explorer.exe",
+            "OtherStartMenuExperienceHost.exe",
+        ] {
+            assert!(!is_start_host(name));
+        }
+    }
+
     #[test]
     fn only_one_click_at_a_time_opens_the_tray() {
         static FLAG: AtomicBool = AtomicBool::new(false);

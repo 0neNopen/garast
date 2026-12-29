@@ -77,6 +77,7 @@ use garast::platform::power_vitals::{self, PowerVitals};
 use garast::platform::system_controls::{self, KeepAwake, SessionEnd, SystemControls, TrayAnchor};
 use garast::platform::taskbar::{self, TaskbarGuard};
 use garast::platform::tray::{self, TrayIcon, TrayMenuState};
+use garast::platform::user_profile::ProfileRequest;
 use garast::platform::wifi_scan::{self, Networks, Ssid, WifiScan};
 use garast::platform::win_key::{is_alt_held, KeyHook, Offer};
 use garast::platform::win_tracker::{self, WinEventHooks, WindowTracker};
@@ -236,6 +237,11 @@ struct Found {
     sounds: MixerState,
 }
 
+enum LauncherMenu {
+    Item(Subject),
+    Session,
+}
+
 /// Fields drop in declaration order: workers and COM registrations go first,
 /// then GPU objects, then the windows they belong to, then the taskbar guard.
 struct App {
@@ -273,6 +279,7 @@ struct App {
     flyout_guard: Option<flyout::Guard>,
     _power_watch: PowerWatch,
     launcher_index: LauncherIndex,
+    profile_request: Option<ProfileRequest>,
     /// From the first time that the launcher opens, if the settings allow it.
     local_files: Option<LocalFiles>,
     icon_worker: IconWorker,
@@ -300,7 +307,7 @@ struct App {
     calendar: CalendarPopover,
     menu: GlassMenu,
     /// What `menu` is about, if it is open above the launcher.
-    item_menu: Option<Subject>,
+    item_menu: Option<LauncherMenu>,
     project: ProjectPopover,
     clipboard: ClipboardPopover,
     launcher: LauncherPopover,
@@ -477,6 +484,7 @@ impl App {
             eyedropper: None,
             _power_watch: power_watch,
             launcher_index,
+            profile_request: None,
             local_files: None,
             icon_worker,
             hooks,
@@ -849,7 +857,9 @@ impl App {
             self.menu.tick(dt);
             self.project.tick(dt);
             self.clipboard.tick(dt);
-            self.launcher.tick(dt);
+            if self.launcher.tick(dt) && matches!(self.item_menu, Some(LauncherMenu::Session)) {
+                self.open_session_menu();
+            }
             self.switcher.tick(dt);
             if let Some(id) = self.overview.tick(dt) {
                 self.show_window(id);
@@ -1602,8 +1612,14 @@ impl App {
         let (window, bounds) = (window_id(popover.hwnd()), popover.bounds());
         let (is_new, is_wide) = (!popover.is_open(), popover.is_wide());
         if is_new {
+            let launcher = popover.hwnd() == self.launcher.window().hwnd();
+            let sample = if launcher {
+                popover.sample_bounds()
+            } else {
+                bounds
+            };
             self.popover_ink.start(self.ink.is_dark());
-            self.look(window, vec![bounds], is_wide);
+            self.look(window, vec![sample], is_wide || launcher);
             if self.osd.window().bounds().intersects(&bounds) {
                 self.hide_osd(); // It would shine through the glass.
             }
@@ -1647,7 +1663,9 @@ impl App {
         let at_once = popover.opacity() < 0.5;
         let mut is_new = self.popover_ink.see(luminance, at_once);
         if let Some(map) = seen.map {
-            if self.switcher.window().is_open() {
+            if is_it(self.launcher.window()) {
+                self.launcher.set_light(map);
+            } else if self.switcher.window().is_open() {
                 self.switcher.set_light(map);
             } else {
                 self.overview.set_light(map);
@@ -2160,11 +2178,8 @@ impl App {
                 self.clipboard_used(chosen);
             }
             AppEvent::PointerUp(Surface::Launcher, x, y) => {
-                let chosen = self.launcher.release(x, y);
-                self.launcher_used(match chosen {
-                    Some((action, choice)) => Reaction::Use(action, choice),
-                    None => Reaction::Changed,
-                });
+                let reaction = self.launcher.release(x, y);
+                self.launcher_used(reaction);
             }
             AppEvent::PointerUp(Surface::Switcher, x, y) => {
                 let wish = self.switcher.release(x, y);
@@ -2491,6 +2506,9 @@ impl App {
                 self.overview_used(reaction);
             }
             AppEvent::Typed(_, c) => {
+                if !c.is_control() {
+                    self.close_item_menu();
+                }
                 let is_new = self.launcher.typed(c);
                 self.launcher_used(Reaction::of(is_new));
             }
@@ -3483,6 +3501,12 @@ impl App {
 
     /// Takes what the workers have found.
     fn receive_reports(&mut self) {
+        if let Some(profile) = self.profile_request.as_ref().and_then(ProfileRequest::take) {
+            self.launcher.set_profile(profile);
+            if self.launcher.window().is_open() {
+                self.render_popover();
+            }
+        }
         let seen = self.backdrop.as_ref().map(Backdrop::take);
         for seen in seen.unwrap_or_default() {
             self.light_seen(seen);
@@ -4036,9 +4060,17 @@ impl App {
             self.config.launcher_web_search != WebSearch::Off,
         );
         self.popover_shown(shown);
+        // Updating the app list or DPI raises the Launcher. Keep its child menu on top.
+        match self.item_menu {
+            Some(LauncherMenu::Session) => self.open_session_menu(),
+            Some(LauncherMenu::Item(_)) => self.menu.window().raise(self.window.hwnd()),
+            None => {}
+        }
         self.request_icons();
         if !is_open && self.launcher.window().is_open() {
             self.launcher.take_focus();
+            self.profile_request
+                .get_or_insert_with(|| ProfileRequest::start(window_id(self.window.hwnd())));
             self.launcher_index.refresh();
             match &self.local_files {
                 Some(files) => files.refresh(),
@@ -4066,6 +4098,11 @@ impl App {
                 self.render_popover();
             }
             Reaction::Close => self.close_popover(),
+            Reaction::Profile => {
+                self.close_popover();
+                win_tracker::open("ms-settings:yourinfo");
+            }
+            Reaction::Power => self.open_session_menu(),
             Reaction::Menu => {
                 let subject = self.launcher.subject(None);
                 self.open_item_menu(subject);
@@ -4136,7 +4173,7 @@ impl App {
         let Some(command) = chosen else {
             return self.render_popover();
         };
-        if let Some(subject) = self.close_item_menu() {
+        if let Some(LauncherMenu::Item(subject)) = self.close_item_menu() {
             if let glass_menu::Command::App(action) = command {
                 self.use_found(action, subject.choice);
             }
@@ -4165,7 +4202,7 @@ impl App {
         let entries = app_menu(&subject.actions);
         let corner = Some(subject.corner);
         let shown = self.menu.show(&self.renderer, &place, corner, entries);
-        self.item_menu = Some(subject);
+        self.item_menu = Some(LauncherMenu::Item(subject));
         if let Err(error) = shown {
             self.close_popover();
             return self.recover_from(&error);
@@ -4173,8 +4210,21 @@ impl App {
         self.render_popover();
     }
 
+    fn open_session_menu(&mut self) {
+        let place = self.popover_place(&Popover::Launcher, 0.);
+        let Some(place) = self.launcher.power_place(place) else {
+            return;
+        };
+        if let Err(error) = self.menu.show_session(&self.renderer, &place) {
+            self.close_popover();
+            return self.recover_from(&error);
+        }
+        self.item_menu = Some(LauncherMenu::Session);
+        self.render_popover();
+    }
+
     /// Returns what the menu was about.
-    fn close_item_menu(&mut self) -> Option<Subject> {
+    fn close_item_menu(&mut self) -> Option<LauncherMenu> {
         let subject = self.item_menu.take()?;
         self.menu.hide();
         self.render_popover();

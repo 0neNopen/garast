@@ -305,3 +305,13 @@ For review, record Desktop Duplication sequences across an app boundary and duri
 | 43 | Move specifications here and add public review materials | Link checks, Windows CI, [audit guide](../SECURITY.md), [changelog](../CHANGELOG.md) and [contributor checklist](../CONTRIBUTING.md) |
 
 Use `target/phase7-release` for the release gate and `target/live-verify/phase7` for cropped synthetic captures and measurements. Never replace an installed executable during review.
+
+## Phase 8 · Tasks 44–46 · Unreleased
+
+| Task | Change | Review checks |
+| --- | --- | --- |
+| 44 | Verify tray focus before activation | Reject Start and unknown elements, cap retries and recognize the Start host by executable |
+| 45 | Enlarge Launcher to 660 or 740 × 560 DIP | Check centered placement and clearance at 96, 120, 144 and 192 DPI |
+| 46 | Add local profile and session menu | Test SID bounds, fallback names and pictures, premultiplied edges, footer hits, keyboard selection and confirmation |
+
+Build under `target/phase8-release`. Use a separate profile with synthetic apps and a synthetic portrait. Disable session actions in the probe, keep captures outside the checkout and compare idle resources before and after closing both panes.

@@ -35,6 +35,7 @@ pub mod system_controls;
 pub mod taskbar;
 pub mod thumbnail;
 pub mod tray;
+pub mod user_profile;
 pub mod watchdog;
 pub mod wifi_scan;
 pub mod win_key;
