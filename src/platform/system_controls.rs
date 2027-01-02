@@ -1003,7 +1003,7 @@ fn strokes(keys: &[VIRTUAL_KEY]) -> Vec<(VIRTUAL_KEY, bool)> {
 }
 
 /// Returns whether Windows took all of them.
-fn press(keys: &[VIRTUAL_KEY]) -> bool {
+pub(super) fn press(keys: &[VIRTUAL_KEY]) -> bool {
     send(&strokes(keys))
 }
 

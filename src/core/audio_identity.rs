@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Window {
+    pub hwnd: crate::core::events::WindowId,
     pub pid: u32,
     pub app_pid: u32,
     pub exe: String,
@@ -163,6 +164,7 @@ mod tests {
 
     fn window(exe: &str, id: &str, name: &str, guest: bool) -> Window {
         Window {
+            hwnd: 1,
             pid: 10,
             app_pid: 10,
             exe: exe.into(),

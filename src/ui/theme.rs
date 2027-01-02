@@ -561,7 +561,7 @@ pub const SETTINGS_SIDEBAR_WIDTH: f32 = 190.0;
 /// The corners that Windows 11 gives to every window.
 pub const WINDOW_RADIUS: f32 = 8.0;
 
-pub const CONTROL_CENTER_WIDTH: f32 = 348.0;
+pub const CONTROL_CENTER_WIDTH: f32 = 368.0;
 /// Between the cards of the Control Center.
 pub const CONTROL_CARD_GAP: f32 = 8.0;
 /// The pill that shows what a key has changed.

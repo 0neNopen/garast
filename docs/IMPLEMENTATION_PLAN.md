@@ -315,3 +315,9 @@ Use `target/phase7-release` for the release gate and `target/live-verify/phase7`
 | 46 | Add local profile and session menu | Test SID bounds, fallback names and pictures, premultiplied edges, footer hits, keyboard selection and confirmation |
 
 Build under `target/phase8-release`. Use a separate profile with synthetic apps and a synthetic portrait. Disable session actions in the probe, keep captures outside the checkout and compare idle resources before and after closing both panes.
+
+## Phase 9 · Media and Control Center
+
+47. Rank SMTC sessions and test title parsing, silent audio filtering and transport routing. Release the Core Audio observers when the panel closes.
+48. Separate the media focus hit area from transport and validate the window owner before restoring it.
+49. Exercise all eight module combinations, wheel steps, drag thresholds and horizontal mixer behavior. Inspect the rounded liquid levels under both inks and run the rendering tests with WARP.

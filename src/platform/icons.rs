@@ -550,7 +550,7 @@ fn contoured(icon: IconImage) -> IconImage {
     }
 }
 
-fn extract_icon(request: &IconRequest) -> Option<IconImage> {
+pub(super) fn extract_icon(request: &IconRequest) -> Option<IconImage> {
     let size = request.size.clamp(16, MAX_ICON_PX);
     let aumid = request.aumid.as_deref();
     let path = shell_path(&request.path, aumid);

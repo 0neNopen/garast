@@ -1,6 +1,11 @@
 # Garast changelog
 
-## Unreleased · Phase 8
+## Unreleased · Phase 9
+
+- The optional media card follows playing sessions and falls back to active desktop audio. Click the artwork or title to return to the player.
+- Control Center now pairs quick actions with vertical brightness and volume sliders. Tap the speaker to mute or use the arrow for the app mixer.
+
+## Phase 8
 
 - The tray chevron checks keyboard focus before opening hidden icons after sign-in. It retries while the taskbar wakes up and leaves unfamiliar controls alone.
 - Launcher has a wider six-column grid and more room for search results and details.

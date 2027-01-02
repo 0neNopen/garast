@@ -53,11 +53,12 @@ const SETTLE: Duration = Duration::from_millis(10);
 const PATIENCE: Duration = Duration::from_millis(50);
 type Snapshot = Arc<[Window]>;
 
-fn snapshot(items: &[DockItem]) -> Snapshot {
+pub(super) fn snapshot(items: &[DockItem]) -> Snapshot {
     items
         .iter()
         .flat_map(|item| {
             item.windows.iter().map(move |w| Window {
+                hwnd: w.id,
                 pid: super::window_process_id(super::hwnd(w.id)),
                 app_pid: w.process.id,
                 exe: w.process.exe_path.clone(),

@@ -403,7 +403,7 @@ garast\
         ├── power.rs                    # (Phase 3A) Battery, Energy Saver & display state notifications
         ├── power_vitals.rs             # (Phase 3B) Worker for Energy Saver, power mode & memory
         ├── flyout.rs                   # (Phase 3A) Guard thread that hides Windows' own volume pop-up
-        ├── media.rs                    # Optional WinRT SMTC (FNV-1a artwork refresh, clean titles)
+        ├── media.rs                    # Optional SMTC and WASAPI media card
         ├── display_project.rs          # Native QueryDisplayConfig / SetDisplayConfig wrapper
         ├── launcher_index.rs           # Async Start Menu .lnk + UWP/MSIX app indexer; apps by the IDs of their windows
         ├── local_files.rs              # (Phase 3A+) Files & folders on the desktop, in Downloads & Documents
@@ -466,3 +466,9 @@ The watchdog takes its own entry point before profile work. The main process tak
 On first Launcher use, `user_profile` posts a single result from an MTA worker. It looks up the display name, formats the token SID and tries local account pictures in order, then the system picture. WIC crops and scales to a 128 px premultiplied square. A circular mask covers every channel. The CPU copy survives a device or DPI change. Closing the Launcher releases its icon texture along with the other Launcher icons. No profile data is written or logged.
 
 The footer shares the pane and stays outside the scrolling clip. The opening light sample spans the full search width so both footer controls, grid cells and the detail card can use local ink without another timer. Its menu uses the existing glass menu window and the Launcher's keyboard routing. The existing confirmation and sleep paths handle session commands.
+
+## Phase 9 · Media and Control Center
+
+While the card is enabled and open, the media worker observes both SMTC manager events and subscribes to playback and property changes for each session. Playing current sessions take priority, then other playing sessions with readable metadata. Core Audio observes both default render roles, deduplicates endpoints and favors metered sound over silent active sessions. A silent candidate needs a visible owner distinct from paused sources. Only a visible fallback track schedules a 750 ms refresh. Rest drops the subscriptions and clears the deadline.
+
+SMTC commands go to the selected session. The fallback sends one tagged system media key through SendInput. Windows routes it globally and may choose another player. Focus uses a fresh dock snapshot and verifies window ownership before activation. No titles or artwork are persisted by the media worker.

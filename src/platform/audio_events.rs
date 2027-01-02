@@ -3,10 +3,10 @@
 use windows::core::{implement, Ref, Result, BOOL, GUID, PCWSTR};
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, AudioSessionDisconnectReason, AudioSessionState, EDataFlow, ERole,
-    IAudioSessionControl, IAudioSessionEvents, IAudioSessionEvents_Impl, IAudioSessionNotification,
-    IAudioSessionNotification_Impl, IMMNotificationClient, IMMNotificationClient_Impl,
-    DEVICE_STATE,
+    eConsole, eMultimedia, eRender, AudioSessionDisconnectReason, AudioSessionState, EDataFlow,
+    ERole, IAudioSessionControl, IAudioSessionEvents, IAudioSessionEvents_Impl,
+    IAudioSessionNotification, IAudioSessionNotification_Impl, IMMNotificationClient,
+    IMMNotificationClient_Impl, DEVICE_STATE,
 };
 
 use super::worker::Outbox;
@@ -53,7 +53,7 @@ impl IMMNotificationClient_Impl for AudioWatch_Impl {
         self.tell(AudioEvent::Outputs)
     }
     fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, _: &PCWSTR) -> Result<()> {
-        if flow == eRender && role == eConsole {
+        if flow == eRender && (role == eConsole || role == eMultimedia) {
             return self.tell(AudioEvent::Outputs);
         }
         Ok(())
@@ -101,7 +101,7 @@ impl IAudioSessionEvents_Impl for AudioWatch_Impl {
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
-    use windows::Win32::Media::Audio::{eCapture, eMultimedia};
+    use windows::Win32::Media::Audio::eCapture;
 
     #[test]
     fn only_what_matters_is_passed_on() {
@@ -115,7 +115,7 @@ mod tests {
         unsafe {
             for (flow, role, expected) in [
                 (eRender, eConsole, vec![AudioEvent::Outputs]),
-                (eRender, eMultimedia, vec![]),
+                (eRender, eMultimedia, vec![AudioEvent::Outputs]),
                 (eCapture, eConsole, vec![]),
             ] {
                 devices.OnDefaultDeviceChanged(flow, role, none).unwrap();

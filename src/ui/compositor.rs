@@ -2222,6 +2222,35 @@ impl Canvas<'_> {
     }
 
     /// Draws only what is inside of `rect`, for something that scrolls.
+    pub fn clipped_rounded(&mut self, rect: &RectF, radius: f32, draw: impl FnOnce(&mut Self)) {
+        // SAFETY: the mask is retained through PopLayer and released once below.
+        let mask = unsafe {
+            self.gpu
+                .context
+                .GetFactory()
+                .and_then(|f| f.CreateRoundedRectangleGeometry(&inset_shape(rect, radius, 0.)))
+        };
+        let Ok(mask) = mask else {
+            return;
+        };
+        let mut layer = D2D1_LAYER_PARAMETERS1 {
+            contentBounds: d2d_rect(rect),
+            geometricMask: ManuallyDrop::new(Some(mask.into())),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2::identity(),
+            opacity: 1.,
+            opacityBrush: ManuallyDrop::new(None),
+            layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+        };
+        unsafe {
+            self.gpu.context.PushLayer(&layer, None);
+        }
+        draw(self);
+        unsafe {
+            self.gpu.context.PopLayer();
+            ManuallyDrop::drop(&mut layer.geometricMask);
+        }
+    }
     pub fn clipped(&mut self, rect: &RectF, draw: impl FnOnce(&mut Self)) {
         let edges = d2d_rect(rect);
         unsafe {

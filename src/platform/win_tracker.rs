@@ -185,7 +185,7 @@ fn is_cloaked(window: HWND) -> bool {
         && cloaked != 0
 }
 
-fn window_title(window: HWND) -> String {
+pub(super) fn window_title(window: HWND) -> String {
     let mut buffer = [0u16; 256];
     // SAFETY: the buffer outlives the call. For other processes this reads the
     // cached caption and never waits for the target.

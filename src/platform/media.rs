@@ -1,9 +1,13 @@
-//! What is playing, from the media controls of Windows.
+//! Prefer playing Windows media sessions, then active render audio, then paused media.
 //!
 //! Media controls are optional and only connect while Control Center is open.
 
+use crate::core::audio_identity::Window;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VIRTUAL_KEY, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
+};
 
 use windows::core::{Interface, Result, HSTRING};
 use windows::Foundation::TypedEventHandler;
@@ -17,8 +21,118 @@ use windows::Win32::Foundation::E_INVALIDARG;
 use windows_future::IAsyncOperation;
 
 use super::icons::{decode_square, IconImage};
-use super::worker::{Board, Outbox, Requests, Signal, Worker};
+use super::worker::{Board, Outbox, Requests, Signal, Wake, Worker};
 use crate::core::events::WindowId;
+
+mod audio;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum MediaTarget {
+    Session(String),
+    Audio {
+        window: Option<(WindowId, u32)>,
+        key: String,
+    },
+}
+
+impl MediaTarget {
+    pub fn window(&self, items: &[crate::core::dock_state::DockItem]) -> Option<WindowId> {
+        let windows = super::audio_mixer::snapshot(items);
+        let candidate = match self {
+            Self::Audio {
+                window: Some((hwnd, pid)),
+                key,
+            } => windows
+                .iter()
+                .find(|w| w.hwnd == *hwnd && w.pid == *pid && w.icon.key == *key),
+            Self::Audio { window: None, .. } => None,
+            Self::Session(id) => windows
+                .iter()
+                .filter(|w| matches_source(id, w))
+                .max_by_key(|w| {
+                    w.icon
+                        .aumid
+                        .as_ref()
+                        .is_some_and(|a| a.eq_ignore_ascii_case(id))
+                }),
+        }?;
+        (candidate.pid != 0
+            && super::window_process_id(super::hwnd(candidate.hwnd)) == candidate.pid)
+            .then_some(candidate.hwnd)
+    }
+}
+
+fn matches_source(id: &str, w: &Window) -> bool {
+    if id.is_empty() {
+        return false;
+    }
+    let name = app_name(id);
+    w.icon
+        .aumid
+        .as_ref()
+        .is_some_and(|a| a.eq_ignore_ascii_case(id))
+        || w.icon.key.eq_ignore_ascii_case(id)
+        || w.name.eq_ignore_ascii_case(&name)
+        || (!w.guest && app_name(&w.exe).eq_ignore_ascii_case(&name))
+}
+
+/// Send a single tagged media key. Windows decides which player receives it.
+fn media_key(command: MediaCommand) -> VIRTUAL_KEY {
+    match command {
+        MediaCommand::Previous => VK_MEDIA_PREV_TRACK,
+        MediaCommand::PlayPause => VK_MEDIA_PLAY_PAUSE,
+        MediaCommand::Next => VK_MEDIA_NEXT_TRACK,
+    }
+}
+
+fn parse_title(raw: &str, app: &str) -> (String, String) {
+    let split = |v: &str| {
+        [" - ", " — ", " – ", " | "]
+            .into_iter()
+            .filter_map(|sep| v.find(sep).map(|i| (i, sep.len())))
+            .min()
+    };
+    let mut title = raw.trim();
+    while let Some((i, n)) = split(title) {
+        if title[..i].trim().eq_ignore_ascii_case(app) {
+            title = title[i + n..].trim();
+            continue;
+        }
+        if let Some(end) = title.get(..title.len().saturating_sub(app.len())) {
+            if title[end.len()..].eq_ignore_ascii_case(app) {
+                if let Some(prefix) = [" - ", " — ", " – ", " | "]
+                    .iter()
+                    .find_map(|sep| end.strip_suffix(sep))
+                {
+                    title = prefix.trim();
+                    continue;
+                }
+            }
+        }
+        break;
+    }
+    if title.is_empty() || title.eq_ignore_ascii_case(app) {
+        return (app.into(), "Playing audio".into());
+    }
+    let cut = split(title)
+        .or_else(|| (title.matches(',').count() == 1).then(|| (title.find(',').unwrap(), 1)));
+    if let Some((i, n)) = cut {
+        let (left, right) = (title[..i].trim(), title[i + n..].trim());
+        if !left.is_empty() && !right.is_empty() && !left.eq_ignore_ascii_case(app) {
+            return (left.into(), right.into());
+        }
+    }
+    (title.into(), app.into())
+}
+
+/// Compare readable sessions in descending order. Stable ties retain manager order.
+fn rank(current: bool, playing: bool, title: bool) -> (bool, bool, bool) {
+    (playing, current, title)
+}
+fn audio_score(peak: f32, visible: bool, paused: bool) -> Option<(bool, bool, u32)> {
+    let loud = peak > 0.;
+    (loud || visible && !paused).then_some((loud, visible, peak.max(0.).to_bits()))
+}
 
 const TIMEOUT: Duration = Duration::from_secs(2);
 /// A new track causes several events in a row.
@@ -43,6 +157,7 @@ impl PartialEq for Artwork {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Track {
+    pub target: Option<MediaTarget>,
     pub title: String,
     /// The artist, or the app if there is none.
     pub subtitle: String,
@@ -66,9 +181,11 @@ pub enum MediaCommand {
     Next,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Message {
     Wake,
+    Windows(Arc<[Window]>),
+    Audio(super::audio_events::AudioEvent),
     Rest,
     /// Another app plays now.
     SessionChanged,
@@ -94,6 +211,12 @@ impl MediaWatch {
         }
     }
 
+    /// Refresh the set of eligible window owners without querying the UI thread.
+    pub fn update(&self, items: &[crate::core::dock_state::DockItem]) {
+        self.worker
+            .send(Message::Windows(super::audio_mixer::snapshot(items)));
+    }
+
     /// Follows the media until `rest`.
     pub fn wake(&self) {
         self.worker.send(Message::Wake);
@@ -115,37 +238,80 @@ impl MediaWatch {
 
 fn serve(requests: &Requests<Message>, board: &Board<Media>) {
     let mut player: Option<Player> = None;
-    while let Some(batch) = requests.next_batch(SETTLE) {
-        let mut has_failed = false;
+    let mut windows: Arc<[Window]> = Arc::default();
+    loop {
+        let deadline = player
+            .as_ref()
+            .filter(|p| p.fallback)
+            .map(|_| Instant::now() + Duration::from_millis(750));
+        let batch = match requests.batch_until(deadline) {
+            Wake::End => break,
+            Wake::Request(b) => b,
+            Wake::Overdue => vec![],
+        };
+        let mut refresh = false;
+        let mut audio_changed = false;
         for message in batch {
-            match (message, &mut player) {
-                (Message::Wake, None) => match Player::connect(requests) {
-                    Ok(connected) => player = Some(connected),
-                    Err(error) => {
-                        tracing::debug!(%error, "no media controls");
-                        has_failed = true;
+            match message {
+                Message::Rest => {
+                    player = None;
+                    windows = Arc::default();
+                    board.write(|v| *v = Media::Unknown);
+                }
+                Message::Wake if player.is_none() => {
+                    player = Some(Player::connect(requests));
+                    refresh = true;
+                }
+                Message::Windows(w) => windows = w,
+                Message::SessionChanged => {
+                    if let Some(p) = &mut player {
+                        p.follow(requests.outbox());
+                        refresh = true;
                     }
-                },
-                (Message::Rest, _) => player = None,
-                (Message::SessionChanged, Some(player)) => player.follow(requests.outbox()),
-                (Message::Command(command), Some(player)) => {
-                    if let Err(error) = player.command(command, &requests.signal) {
-                        tracing::warn!(%error, ?command, "the player did not answer");
+                }
+                Message::TrackChanged => refresh = true,
+                Message::Audio(event) => {
+                    audio_changed |= event != super::audio_events::AudioEvent::Volumes;
+                }
+                Message::Command(cmd) => {
+                    if let Some(p) = &player {
+                        let _ = p.command(cmd, &requests.signal);
+                        refresh = true;
                     }
                 }
                 _ => {}
             }
         }
-        if let Some(player) = &mut player {
-            let media = player.read(&requests.signal);
-            board.write(|latest| *latest = media);
-        } else if has_failed {
-            board.write(|latest| *latest = Media::Nothing);
+        if let Some(p) = &mut player {
+            if audio_changed {
+                if let Some(watch) = &mut p.audio {
+                    watch.refresh(requests.outbox());
+                } else {
+                    p.audio = audio::Watch::new(requests.outbox()).ok();
+                }
+            }
+            if refresh {
+                requests.signal.sleep(SETTLE);
+                p.select(&requests.signal);
+            }
+            let mut track = p.best.clone();
+            p.fallback = false;
+            if !track.as_ref().is_some_and(|t| t.is_playing) {
+                if let Some(t) = p
+                    .audio
+                    .as_mut()
+                    .and_then(|a| a.active(&windows, &p.sources))
+                {
+                    track = Some(t);
+                    p.fallback = true;
+                }
+            }
+            board.write(|v| *v = track.map_or(Media::Nothing, Media::Track));
         }
     }
 }
 
-/// The app that has the media controls right now.
+/// One session and its event subscriptions.
 struct Session {
     session: WindowsSession,
     track_watch: Option<i64>,
@@ -170,13 +336,14 @@ impl Session {
         }
     }
 
-    fn track(&self, signal: &Arc<Signal>, known: Option<&Artwork>) -> Result<Track> {
+    fn track(&self, signal: &Arc<Signal>, known: Option<&Artwork>) -> Result<(Track, bool)> {
         let text = |text: Result<HSTRING>| {
             let text = text.map(|text| text.to_string()).unwrap_or_default();
             text.trim().to_owned()
         };
         let properties = signal.wait(&self.session.TryGetMediaPropertiesAsync()?, TIMEOUT)?;
         let (mut title, mut subtitle) = (text(properties.Title()), text(properties.Artist()));
+        let valid = !title.is_empty();
         if title.is_empty() || subtitle.is_empty() {
             let app = app_name(&text(self.session.SourceAppUserModelId()));
             let empty = if title.is_empty() {
@@ -204,12 +371,18 @@ impl Session {
             })
         });
         let status = self.session.GetPlaybackInfo()?.PlaybackStatus()?;
-        Ok(Track {
-            title,
-            subtitle,
-            is_playing: status == PlaybackStatus::Playing,
-            artwork,
-        })
+        Ok((
+            Track {
+                target: Some(MediaTarget::Session(text(
+                    self.session.SourceAppUserModelId(),
+                ))),
+                title,
+                subtitle,
+                is_playing: status == PlaybackStatus::Playing,
+                artwork,
+            },
+            valid,
+        ))
     }
 }
 
@@ -225,55 +398,119 @@ impl Drop for Session {
 }
 
 struct Player {
-    manager: Manager,
+    manager: Option<Manager>,
     watch: Option<i64>,
-    session: Option<Session>,
-    /// Kept, so that a picture is decoded only once.
-    artwork: Option<Artwork>,
+    list_watch: Option<i64>,
+    sessions: Vec<(Session, bool)>,
+    sources: Vec<String>,
+    selected: Option<usize>,
+    best: Option<Track>,
+    fallback: bool,
+    audio: Option<audio::Watch>,
 }
-
 impl Player {
-    fn connect(requests: &Requests<Message>) -> Result<Self> {
-        let manager = requests.signal.wait(&Manager::RequestAsync()?, TIMEOUT)?;
-        let outbox = requests.outbox();
-        let on_change = TypedEventHandler::new(move |_, _| {
-            outbox.send(Message::SessionChanged);
-            Ok(())
+    fn connect(requests: &Requests<Message>) -> Self {
+        let manager = Manager::RequestAsync()
+            .and_then(|op| requests.signal.wait(&op, TIMEOUT))
+            .ok();
+        let out = requests.outbox();
+        let watch = manager.as_ref().and_then(|m| {
+            m.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
+                out.send(Message::SessionChanged);
+                Ok(())
+            }))
+            .ok()
         });
-        let mut player = Self {
-            watch: manager.CurrentSessionChanged(&on_change).ok(),
+        let out = requests.outbox();
+        let list_watch = manager.as_ref().and_then(|m| {
+            m.SessionsChanged(&TypedEventHandler::new(move |_, _| {
+                out.send(Message::SessionChanged);
+                Ok(())
+            }))
+            .ok()
+        });
+        let mut p = Self {
             manager,
-            session: None,
-            artwork: None,
+            watch,
+            list_watch,
+            sessions: vec![],
+            sources: vec![],
+            selected: None,
+            best: None,
+            fallback: false,
+            audio: audio::Watch::new(requests.outbox()).ok(),
         };
-        player.follow(requests.outbox());
-        Ok(player)
+        p.follow(requests.outbox());
+        p
     }
-
-    fn follow(&mut self, outbox: Outbox<Message>) {
-        // An error stands for "none".
-        let session = self.manager.GetCurrentSession().ok();
-        self.session = session.map(|session| Session::new(session, outbox));
-    }
-
-    fn read(&mut self, signal: &Arc<Signal>) -> Media {
-        let Some(session) = &self.session else {
-            return Media::Nothing;
+    fn follow(&mut self, out: Outbox<Message>) {
+        let Some(m) = &self.manager else {
+            return;
         };
-        match session.track(signal, self.artwork.as_ref()) {
-            Ok(track) => {
-                self.artwork.clone_from(&track.artwork);
-                Media::Track(track)
-            }
-            Err(error) => {
-                tracing::debug!(%error, "cannot read the track");
-                Media::Nothing
+        self.sessions.clear();
+        self.selected = None;
+        if let Ok(s) = m.GetCurrentSession() {
+            self.sessions.push((Session::new(s, out.clone()), true));
+        }
+        if let Ok(list) = m.GetSessions() {
+            for i in 0..list.Size().unwrap_or(0) {
+                if let Ok(s) = list.GetAt(i) {
+                    if !self.sessions.iter().any(|(v, _)| v.session == s) {
+                        self.sessions.push((Session::new(s, out.clone()), false));
+                    }
+                }
             }
         }
     }
-
+    fn select(&mut self, signal: &Arc<Signal>) {
+        let old = self.best.take();
+        self.selected = None;
+        self.sources = self
+            .sessions
+            .iter()
+            .filter_map(|(s, _)| s.session.SourceAppUserModelId().ok().map(|v| v.to_string()))
+            .collect();
+        let mut highest = None;
+        for playing in [true, false] {
+            for (i, (s, current)) in self.sessions.iter().enumerate() {
+                if signal.is_stopped() {
+                    return;
+                }
+                if s.session
+                    .GetPlaybackInfo()
+                    .and_then(|info| info.PlaybackStatus())
+                    .is_ok_and(|v| v == PlaybackStatus::Playing)
+                    != playing
+                {
+                    continue;
+                }
+                let Ok((track, valid)) =
+                    s.track(signal, old.as_ref().and_then(|t| t.artwork.as_ref()))
+                else {
+                    continue;
+                };
+                let score = rank(*current, track.is_playing, valid);
+                if Some(score) > highest {
+                    highest = Some(score);
+                    self.selected = Some(i);
+                    self.best = Some(track);
+                }
+                if *current || valid {
+                    return;
+                }
+            }
+            if highest.is_some() {
+                return;
+            }
+        }
+    }
     fn command(&self, command: MediaCommand, signal: &Arc<Signal>) -> Result<()> {
-        let Some(Session { session, .. }) = &self.session else {
+        if self.fallback {
+            super::system_controls::press(&[media_key(command)]);
+            return Ok(());
+        }
+        let Some((Session { session, .. }, _)) = self.selected.and_then(|i| self.sessions.get(i))
+        else {
             return Ok(());
         };
         let done = match command {
@@ -287,8 +524,14 @@ impl Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
+        let Some(m) = &self.manager else {
+            return;
+        };
+        if let Some(token) = self.list_watch {
+            let _ = m.RemoveSessionsChanged(token);
+        }
         if let Some(watch) = self.watch {
-            let _ = self.manager.RemoveCurrentSessionChanged(watch);
+            let _ = m.RemoveCurrentSessionChanged(watch);
         }
     }
 }
@@ -373,7 +616,7 @@ fn round_corners(image: &mut IconImage, radius: f32) {
 mod tests {
     use super::*;
     use crate::platform::{live_test_lock, OleGuard};
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn app_names_carry_no_technical_parts() {
@@ -504,6 +747,81 @@ mod tests {
             start.elapsed() < Duration::from_secs(1),
             "{:?}",
             start.elapsed()
+        );
+    }
+}
+
+#[cfg(test)]
+mod universal_tests {
+    use super::*;
+    #[test]
+    fn title_formats() {
+        for sep in [" - ", " — ", " – ", " | ", ", "] {
+            assert_eq!(
+                parse_title(&format!("Player | Song{sep}Artist — Player"), "Player"),
+                ("Song".into(), "Artist".into())
+            );
+        }
+        for title in ["", "Player"] {
+            assert_eq!(parse_title(title, "Player").1, "Playing audio");
+        }
+        for title in ["Track", "A, B, C", "Player, Artist"] {
+            assert_eq!(
+                parse_title(title, "Player"),
+                (title.into(), "Player".into())
+            );
+        }
+    }
+    #[test]
+    fn ranking() {
+        assert!(rank(true, true, false) > rank(false, true, true));
+        assert!(rank(false, true, true) > rank(false, true, false));
+        assert!(rank(false, true, false) > rank(true, false, true));
+        assert!(rank(true, false, true) > rank(false, false, true));
+    }
+    #[test]
+    fn audio_selection() {
+        assert!(audio_score(0., true, true).is_none());
+        assert!(audio_score(0., false, false).is_none());
+        assert!(audio_score(0., true, false).is_some());
+        assert!(audio_score(0.01, false, true) > audio_score(0., true, false));
+    }
+    #[test]
+    fn a_host_name_does_not_identify_a_guest_window() {
+        let mut w = Window {
+            hwnd: 1,
+            pid: 2,
+            app_pid: 3,
+            exe: "host.exe".into(),
+            guest: true,
+            title: "Audio".into(),
+            name: "Player".into(),
+            icon: crate::core::mixer_state::IconSource {
+                key: "music".into(),
+                path: "app.exe".into(),
+                aumid: Some("Example.Package!Music".into()),
+                icon: None,
+            },
+        };
+        assert!(matches_source("example.package!music", &w));
+        assert!(matches_source("music", &w));
+        assert!(matches_source("player.exe", &w));
+        assert!(!matches_source("", &w));
+        assert!(!matches_source("host.exe", &w));
+        w.guest = false;
+        assert!(matches_source("host.exe", &w));
+    }
+
+    #[test]
+    fn transport() {
+        assert_eq!(
+            [
+                MediaCommand::Previous,
+                MediaCommand::PlayPause,
+                MediaCommand::Next
+            ]
+            .map(|c| media_key(c).0),
+            [0xb1, 0xb3, 0xb0]
         );
     }
 }

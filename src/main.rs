@@ -1244,6 +1244,11 @@ impl App {
         {
             self.reflow = Some(Reflow::reconcile(&self.layout, &old, self.state.items()));
         }
+        if self.control_center.window().is_open() {
+            if let Some(media) = &self.media {
+                media.update(self.state.items());
+            }
+        }
         if let Some(mixer) = &mut self.mixer {
             mixer.update(self.state.items());
         }
@@ -1619,7 +1624,11 @@ impl App {
                 bounds
             };
             self.popover_ink.start(self.ink.is_dark());
-            self.look(window, vec![sample], is_wide || launcher);
+            self.look(
+                window,
+                vec![sample],
+                is_wide || launcher || window == window_id(self.control_center.window().hwnd()),
+            );
             if self.osd.window().bounds().intersects(&bounds) {
                 self.hide_osd(); // It would shine through the glass.
             }
@@ -1663,7 +1672,9 @@ impl App {
         let at_once = popover.opacity() < 0.5;
         let mut is_new = self.popover_ink.see(luminance, at_once);
         if let Some(map) = seen.map {
-            if is_it(self.launcher.window()) {
+            if is_it(self.control_center.window()) {
+                self.control_center.set_light(map);
+            } else if is_it(self.launcher.window()) {
                 self.launcher.set_light(map);
             } else if self.switcher.window().is_open() {
                 self.switcher.set_light(map);
@@ -2529,7 +2540,15 @@ impl App {
                 }
             }
             AppEvent::Wheel(Surface::ControlCenter, notches) => {
-                let is_new = self.control_center.wheel(notches);
+                let is_new = if let Some(change) = self.control_center.wheel_change(
+                    self.controls.status(),
+                    &mut self.volume_wheel,
+                    notches,
+                ) {
+                    self.change_system(change)
+                } else {
+                    self.control_center.wheel(notches)
+                };
                 self.control_center_used(is_new, None);
             }
             AppEvent::Wheel(Surface::Dock, notches) => {
@@ -3415,6 +3434,7 @@ impl App {
             let media = self
                 .media
                 .get_or_insert_with(|| MediaWatch::start(Some(window)));
+            media.update(self.state.items());
             media.wake();
         }
     }
@@ -3761,6 +3781,20 @@ impl App {
             return;
         }
         match control {
+            Control::MediaFocus => {
+                let Media::Track(track) = &self.playing else {
+                    return;
+                };
+                let id = track
+                    .target
+                    .as_ref()
+                    .and_then(|t| t.window(self.state.items()));
+                self.close_popover();
+                if let Some(id) = id {
+                    win_tracker::activate_window(id);
+                }
+                return;
+            }
             Control::Mute | Control::Volume | Control::Brightness | Control::AppVolume(_) => return,
             Control::KeepAwake => {
                 self.keep_awake = match self.keep_awake.take() {

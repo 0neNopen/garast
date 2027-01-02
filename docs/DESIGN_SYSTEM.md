@@ -111,8 +111,8 @@ Since Phase 3B, the island has a fourth zone between the Control Center and the 
 | `CONTROL_ISLAND_HEIGHT` | `62.0` | Matches Main Dock Pill height exactly for clean horizontal alignment |
 | `ICON_BASE_SIZE` / `MAX` | `44.0` / `58.0` (`1.32×` default, `1.0..=1.6`) | Compact resting `8 DIP` gaps — never stretch resting dock with excessive pre-allocated wave voids |
 | `LAUNCHER_ICON_SIZE` | `36.0` (inside `44.0` slot) | Monochrome vector grid icon on far-left; left-click = Glass Launcher, right-click = Glass Power Menu (`Win+X`) |
-| `CONTROL_CENTER_WIDTH` | `348.0` | Compact modular two-column pill grid centered `10 DIP` above Dock pill (`gap = 8 DIP`, `y >= top_clearance_dip`) |
-| Control Center page | `348.0` × height of the cards | Header pill (`←`, name in `FONT_SIZE_PAGE = 14.0`, buttons), scrollable list, footer pill. Same footprint as the cards, never a second panel |
+| `CONTROL_CENTER_WIDTH` | `368.0` | Compact modular two-column pill grid centered `10 DIP` above Dock pill (`gap = 8 DIP`, `y >= top_clearance_dip`) |
+| Control Center page | `368.0` × height of the cards | Header pill (`←`, name in `FONT_SIZE_PAGE = 14.0`, buttons), scrollable list, footer pill. Same footprint as the cards, never a second panel |
 | Row that is open on a page | `44.0` + `68.0` | A network that asks for its password: the row grows by a field (`30.0`, `•`, vector eye) and the pills `Cancel` and `Connect` (`84.0 × 26.0`). Only one row is open, and the list is not sorted again until it closes |
 | Launcher grid | 6 columns, `97.0` per row | Two section headers and four full rows fit at maximum height. On shorter screens only the body scrolls. |
 | Launcher footer | `48.0` high, `12.0` side insets | Extend the same glass to the bottom corners with a 4.5% adaptive wash and an engraved divider. Keep the `30.0` circular portrait or initial beside the trimmed label. Place the `34.0` round power control opposite it. Both use capsule feedback. |
@@ -137,7 +137,7 @@ Since Phase 3B, the island has a fourth zone between the Control Center and the 
 | `Alt+Tab` | pictures `148.0` high, at most `90 %` of the screen wide | In the middle of the screen and always `y >= top_clearance_dip`. Up to six windows of the usual shape are in one row; more get a second one, and smaller pictures when that is not enough. It opens `0.07 s` after `Alt+Tab`, so a quick press changes the window and shows nothing |
 | Window Overview | pictures at most `280.0` high, pane at least `700.0` wide, at most `97 %` of the screen | From `y = top_clearance_dip` down to the dock. Filter `400.0 × 38.0` in the middle of its upper edge, `Desktops ↗` `112.0 × 32.0` at the right. The rows are as even as the shapes of the windows allow, and the pane keeps its size while somebody types |
 | A window on its way (`core/genie.rs`) | from the frame of the window to the width of its icon | The lower edge is at the icon after `50 %` of the way, the sides are bent at `55 %`, and the upper edge falls from `18 %` on. The icon gives way by at most `15 %` |
-| `CONTROL_PILL_RADIUS` | `18.0` (sliders: full pill `h/2`) | Crisp Liquid Glass capsules |
+| `CONTROL_PILL_RADIUS` | `18.0` (vertical sliders `22.0`) | Crisp Liquid Glass capsules |
 | `LAUNCHER_WIDTH × MAX_H` | `660.0 × 560.0` (`740.0` while searching) | Centered Liquid Glass search + app grid (`y >= top_clearance_dip`, clamped cleanly above Dock) |
 | `SETTINGS_WINDOW_SIZE` | `760.0 × 708.0` | Smoked Liquid Glass Control Panel window (floating inset sidebar that ends at `190 DIP` + page title with a one-line subtitle + scrollable cards + 1-click theme presets + live preview) |
 
@@ -194,3 +194,9 @@ Test auto ink on a split background in attached and detached layouts. Each runni
 Use the [Refracted Glass Capsule](../assets/garast-logo.svg) on a 100-unit artboard. The 96-unit tile has 21-unit corners, a `#121620` to `#1E2536` slate field and a thin white upper reflection at 40% opacity. A diamond with a displaced ridge separates silver `#F5F7FA` and cool `#A7BED3` facets. Leave clear space above the 64-unit capsule. Keep the outline sharp without bloom or colored halos.
 
 Use the full tile for application surfaces. At tray sizes enlarge the silhouette and leave a transparent cut between facets. Use white on dark bars and black on light bars. In Settings draw a 14 DIP vector mark in secondary ink beside the version. Keep the picker note on a separate line. Centered panels rise from their own bottom midpoint even when their buttons sit at a screen edge.
+
+## Phase 9 · Media and Control Center
+
+Use 36 and 56 DIP paired rows above a 120 DIP split block. Stack two tile pairs on the left and place vertical brightness and volume capsules on the right. With no battery, widen Keep Awake and Settings. With no brightness, widen Volume. Use an optional 72 DIP media row and finish with a 36 DIP footer.
+
+Clip liquid to a 22 DIP rounded mask. Invert the symbols and numbers at the fill boundary. Keep the muted fill subdued. The media highlight ends before the transport buttons.
